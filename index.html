@@ -1,0 +1,116 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Сам Себе Прораб v2</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="update-banner" style="display:none; position:fixed; top:0; left:0; right:0; background:linear-gradient(90deg,#ffb020,#ff7043); color:#1a1206; padding:12px 20px; z-index:9999; box-shadow:0 4px 12px rgba(0,0,0,0.3);">
+    <div style="max-width:1200px; margin:0 auto; display:flex; justify-content:space-between; align-items:center;">
+        <div>
+            <strong>🎉 Доступно обновление!</strong>
+            <span id="update-desc" style="margin-left:10px;">Исправлены баги, добавлены новые функции</span>
+        </div>
+        <button id="update-btn" style="background:#1a1206; color:#ffb020; border:none; padding:8px 16px; border-radius:6px; font-weight:700; cursor:pointer;">Обновить</button>
+    </div>
+</div>
+<script>
+(function() {
+    var version = '2026-11-22-night';
+    var lastVersion = localStorage.getItem('lastVersion');
+    if (lastVersion !== version) {
+        document.getElementById('update-banner').style.display = 'block';
+        document.getElementById('update-desc').textContent = 'Исправлен размер предметов, добавлены звуки канистры, размотка рулона, I только на наведённый объект';
+        document.getElementById('update-btn').onclick = function() {
+            localStorage.setItem('lastVersion', version);
+            location.reload(true);
+        };
+    } else {
+        localStorage.setItem('lastVersion', version);
+    }
+})();
+</script>
+
+<div id="ui-layer">
+    <div id="task-tracker">
+        <div id="task-head">ФРОНТ РАБОТ <span class="task-hint">H — скрыть</span></div>
+        <div id="task-list"></div>
+    </div>
+    <div id="lock-overlay" class="visible">
+        <div class="lock-card">
+            <div class="lock-kicker">СИМУЛЯТОР РЕМОНТА</div>
+            <h1 class="lock-title">САМ СЕБЕ ПРОРАБ</h1>
+            <p class="lock-lead">Обои не отдираются кнопкой. Валик надо <b>вести рукой</b> по стене — покрытие растёт только от движения мыши.</p>
+            <div class="lock-keys">
+                <div><kbd>WASD</kbd><span>ходить</span></div>
+                <div><kbd>E</kbd><span>действие · удержание — меню</span></div>
+                <div><kbd>ЛКМ</kbd><span>зажать и ВЕСТИ мышью — работа инструментом</span></div>
+                <div><kbd>R</kbd><span>обмакнуть валик из ведра</span></div>
+                <div><kbd>Tab</kbd><span>сменить руки</span></div>
+                <div><kbd>Q</kbd><span>положить / отменить</span></div>
+                <div><kbd>F</kbd><span>переворот · поза</span></div>
+                <div><kbd>M</kbd><span>звук</span></div>
+            </div>
+            <div class="lock-cta">КЛИКНИ, ЧТОБЫ ВЗЯТЬ ИНСТРУМЕНТ</div>
+            <div id="lock-msg"></div>
+        </div>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="action-hint"></div>
+    <div id="sound-chip" class="sound-on">🔊 Звук вкл · M</div>
+    <div id="info-panel"><div id="tools-panel"></div></div>
+    <div id="status-panel">
+        <div id="stamina-ui"><div id="stamina-bar"><div id="stamina-fill"></div></div><span id="stamina-text">100/100</span></div>
+        <div id="trash-ui"><span id="trash-count">Мусор: 0/1000</span></div>
+    </div>
+    <div id="hands-panel"><div id="bag-status">Мешок: 0/1000</div><div id="held-item"></div></div>
+    <div id="action-menu">
+        <div id="menu-title">Действия</div>
+        <div id="menu-list"></div>
+        <div id="menu-footer">W/S или колесо — выбор · E / ЛКМ — выполнить · Q — закрыть</div>
+    </div>
+    <div id="stroke-hud">
+        <div id="stroke-title">ПРОХОД</div>
+        <div class="stroke-row"><span class="stroke-cap">Покрытие</span><div class="stroke-track"><div id="stroke-cov-fill"></div></div><span id="stroke-cov-pct">0%</span></div>
+        <div class="stroke-row"><span class="stroke-cap">Ресурс</span><div class="stroke-track"><div id="stroke-charge-fill"></div></div><span id="stroke-charge-pct">0%</span></div>
+        <div id="stroke-tip">ВЕДИ МЫШЬЮ по поверхности</div>
+    </div>
+    <div id="process-bar">
+        <div id="process-label">Процесс</div>
+        <div id="process-track"><div id="process-fill"></div></div>
+        <div id="process-meta"><span id="process-pct">0%</span><span id="process-hint">Удерживай E</span></div>
+    </div>
+</div>
+<script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+<script src="js/core/constants.js"></script>
+<script src="js/core/events.js"></script>
+<script src="js/core/keys.js"></script>
+<script src="js/core/utils.js"></script>
+<script src="js/core/event-bus.js"></script>
+<script src="js/core/debug.js"></script>
+<script src="js/defs/items.js"></script>
+<script src="js/defs/materials.js"></script>
+<script src="js/defs/reactions.js"></script>
+<script src="js/data.js"></script>
+<script src="js/systems/audio.js"></script>
+<script src="js/systems/physics.js"></script>
+<script src="js/render/renderer.js"></script>
+<script src="js/systems/interaction.js"></script>
+<script src="js/ui/hud.js"></script>
+<script src="js/game.js"></script>
+<script src="js/core/hooks.js"></script>
+<script src="js/systems/itemstate.js"></script>
+<script src="js/systems/rag.js"></script>
+<script src="js/systems/soak.js"></script>
+<script src="js/systems/hands.js"></script>
+<script src="js/systems/visuals.js"></script>
+<script src="js/systems/tracks.js"></script>
+<script src="js/systems/containers.js"></script>
+<script src="js/systems/fixes.js"></script>
+<script src="js/systems/unroll.js"></script>
+<script src="js/systems/tester-menu.js"></script>
+</body>
+</html>
