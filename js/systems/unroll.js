@@ -2,13 +2,13 @@
 /* js/systems/unroll.js — размотка рулона обоев. */
 (function () {
 "use strict";
-var R = window.GameRenderer, GL = window.GameLogic, D = window.GameData;
+var R = window.GameRenderer, GL = window.GameLogic;
 var UNROLL_SPEED = 0.8;
 var MIN_SPACE = 1.0;
+
 function canUnroll(o) {
-    console.log('[unroll] проверяем размотку для', o.userData.type, 'длина:', o.userData.length);
     var ud = o.userData;
-    if (ud.type !== "wallpaper_roll") return false;
+    if (!ud || ud.type !== 'wallpaper_roll') return false;
     if ((ud.length || 0) < 0.1) return false;
     var forward = new THREE.Vector3();
     R.camera.getWorldDirection(forward);
@@ -21,14 +21,15 @@ function canUnroll(o) {
     }
     return true;
 }
+
 window.Hooks.onAction(function (o, ud) {
     if (!canUnroll(o)) return [];
     return [{
-        id: "unroll",
-        label: "Размотать рулон (удерживай E)",
-        icon: "🧻",
+        id: 'unroll',
+        label: 'Размотать рулон (удерживай E)',
+        icon: '🧻',
         duration: (ud.length || 10) / UNROLL_SPEED,
-        progress: "Размотка рулона",
+        progress: 'Размотка рулона',
         onTick: function (dt) {
             ud.unrolled = (ud.unrolled || 0) + dt * UNROLL_SPEED;
             if (ud.unrolled >= (ud.length || 10)) ud.unrolled = ud.length;
@@ -36,10 +37,10 @@ window.Hooks.onAction(function (o, ud) {
         onDone: function () {
             ud.unrolled = ud.length;
             ud.upright = false;
-            GL.showHintText("Рулон размотан: " + ud.length.toFixed(1) + " м");
+            GL.showHintText('Рулон размотан: ' + ud.length.toFixed(1) + ' м');
         },
         onCancel: function () {
-            GL.showHintText("Размотка прервана: " + (ud.unrolled || 0).toFixed(1) + " м");
+            GL.showHintText('Размотка прервана: ' + (ud.unrolled || 0).toFixed(1) + ' м');
         }
     }];
 });

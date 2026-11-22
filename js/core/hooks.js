@@ -1,4 +1,5 @@
-﻿/* js/core/hooks.js — шина расширения. Новые фичи подключаются БЕЗ правок game.js/renderer.js. */
+﻿
+/* js/core/hooks.js — шина расширения. */
 (function () {
 "use strict";
 var H = window.Hooks = {
@@ -10,8 +11,20 @@ var H = window.Hooks = {
     registerStroke: function (d) { this._strokes[d.id] = d; },
     strokeDef: function (id) { return this._strokes[id]; },
     runFrame: function (dt) { for (var i = 0; i < this._frame.length; i++) { try { this._frame[i](dt); } catch (e) { console.error('[hook frame]', e); } } },
-    actions: function (o, u) { var r = []; if (this._act.length > 3) console.log('[hooks] всего хуков действий:', this._act.length);
-    for (var i = 0; i < this._act.length; i++) { try { var a = this._act[i](o, u); if (a && a.length) { for (var j = 0; j < a.length; j++) { if (a[j].label && a[j].label.includes("Информация")) console.log('[hooks] хук #' + i + ' добавил: "' + a[j].label + '"'); } r = r.concat(a); } } catch (e) { console.error('[hook act #' + i + ']', e.message); } } return r; },
+    actions: function (o, u) {
+        var r = [], seen = {};
+        for (var i = 0; i < this._act.length; i++) {
+            var a;
+            try { a = this._act[i](o, u); } catch (e) { console.error('[hook act #' + i + ']', e.message); continue; }
+            if (!a || !a.length) continue;
+            for (var j = 0; j < a.length; j++) {
+                var it = a[j], key = (it.id || it.label || '').toLowerCase();
+                if (!key || seen[key]) continue;
+                seen[key] = 1; r.push(it);
+            }
+        }
+        return r;
+    },
     info: function (o, u) { var r = []; for (var i = 0; i < this._info.length; i++) { try { var a = this._info[i](o, u); if (a && a.length) r = r.concat(a); } catch (e) {} } return r; },
     hint: function (o, u) { for (var i = 0; i < this._hint.length; i++) { try { var h = this._hint[i](o, u); if (h) return h; } catch (e) {} } return null; },
     matchStroke: function (u, o) { for (var k in this._strokes) { try { if (this._strokes[k].match(u, o)) return k; } catch (e) {} } return null; }

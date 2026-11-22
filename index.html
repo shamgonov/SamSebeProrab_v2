@@ -7,31 +7,6 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<div id="update-banner" style="display:none; position:fixed; top:0; left:0; right:0; background:linear-gradient(90deg,#ffb020,#ff7043); color:#1a1206; padding:12px 20px; z-index:9999; box-shadow:0 4px 12px rgba(0,0,0,0.3);">
-    <div style="max-width:1200px; margin:0 auto; display:flex; justify-content:space-between; align-items:center;">
-        <div>
-            <strong>🎉 Доступно обновление!</strong>
-            <span id="update-desc" style="margin-left:10px;">Исправлены баги, добавлены новые функции</span>
-        </div>
-        <button id="update-btn" style="background:#1a1206; color:#ffb020; border:none; padding:8px 16px; border-radius:6px; font-weight:700; cursor:pointer;">Обновить</button>
-    </div>
-</div>
-<script>
-(function() {
-    var version = '2026-11-22-night';
-    var lastVersion = localStorage.getItem('lastVersion');
-    if (lastVersion !== version) {
-        document.getElementById('update-banner').style.display = 'block';
-        document.getElementById('update-desc').textContent = 'Исправлен размер предметов, добавлены звуки канистры, размотка рулона, I только на наведённый объект';
-        document.getElementById('update-btn').onclick = function() {
-            localStorage.setItem('lastVersion', version);
-            location.reload(true);
-        };
-    } else {
-        localStorage.setItem('lastVersion', version);
-    }
-})();
-</script>
 
 <div id="ui-layer">
     <div id="task-tracker">
@@ -61,7 +36,7 @@
     <div id="crosshair"></div>
     <div id="action-hint"></div>
     <div id="sound-chip" class="sound-on">🔊 Звук вкл · M</div>
-    <div id="info-panel"><div id="tools-panel"></div></div>
+    <div id="info-panel"></div>
     <div id="status-panel">
         <div id="stamina-ui"><div id="stamina-bar"><div id="stamina-fill"></div></div><span id="stamina-text">100/100</span></div>
         <div id="trash-ui"><span id="trash-count">Мусор: 0/1000</span></div>
@@ -112,5 +87,39 @@
 <script src="js/systems/fixes.js"></script>
 <script src="js/systems/unroll.js"></script>
 <script src="js/systems/tester-menu.js"></script>
+<script src="js/core/changelog.js"></script>
+
+
+<div id="update-banner" style="display:none;position:fixed;top:0;left:0;right:0;background:linear-gradient(90deg,#ffb020,#ff7043);color:#1a1206;padding:10px 18px;z-index:9999;box-shadow:0 4px 12px rgba(0,0,0,.3);">
+  <div style="max-width:1200px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+    <div><strong>🎉 Новое обновление</strong> <span id="ub-ver" style="margin-left:8px;font-weight:700;"></span></div>
+    <div style="display:flex;gap:8px;">
+      <button id="ub-what" style="background:rgba(26,18,6,.15);color:#1a1206;border:1px solid #1a1206;padding:7px 14px;border-radius:6px;font-weight:700;cursor:pointer;">Что нового</button>
+      <button id="ub-reload" style="background:#1a1206;color:#ffb020;border:none;padding:7px 14px;border-radius:6px;font-weight:700;cursor:pointer;">Обновить</button>
+    </div>
+  </div>
+</div>
+<div id="changelog-panel" style="display:none;position:fixed;top:50px;left:10px;width:360px;max-height:75vh;overflow-y:auto;background:rgba(20,27,38,.97);color:#e8edf4;padding:15px;border-radius:10px;z-index:200;font-size:13px;line-height:1.55;border:1px solid rgba(79,195,247,.4);box-shadow:0 16px 44px rgba(0,0,0,.6);">
+  <h3 style="margin:0 0 10px;color:#4fc3f7;font-size:15px;">📜 История обновлений (N — закрыть)</h3>
+  <div id="changelog-body"></div>
+</div>
+<script>
+(function(){
+  var CL = window.CHANGELOG || [];
+  var ver = window.CHANGELOG_VERSION || (CL[0] && CL[0].ver) || '';
+  var body = document.getElementById('changelog-body');
+  if (body) body.innerHTML = CL.map(function(c){
+    return '<div style="margin-bottom:12px;"><div style="color:#ffb020;font-weight:800;font-size:12px;">'+c.date+' · '+c.ver+'</div><ul style="margin:4px 0 0;padding-left:18px;font-size:11.5px;color:#c3cedb;">'+c.items.map(function(i){return '<li>'+i+'</li>';}).join('')+'</ul></div>';
+  }).join('');
+  function openCL(){ var p=document.getElementById('changelog-panel'); if(p) p.style.display = p.style.display==='none'?'block':'none'; }
+  document.addEventListener('keydown', function(e){ if(e.code==='KeyN'&&!e.repeat) openCL(); });
+  var bw=document.getElementById('ub-what'); if(bw) bw.onclick=openCL;
+  var br=document.getElementById('ub-reload'); if(br) br.onclick=function(){ localStorage.setItem('lastVersion', ver); location.reload(true); };
+  if (localStorage.getItem('lastVersion') !== ver) {
+    var b=document.getElementById('update-banner'); if(b) b.style.display='block';
+    var v=document.getElementById('ub-ver'); if(v) v.textContent=ver;
+  } else { localStorage.setItem('lastVersion', ver); }
+})();
+</script>
 </body>
 </html>

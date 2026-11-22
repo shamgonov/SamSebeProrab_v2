@@ -113,7 +113,6 @@ window.Hooks.onAction(function (o, ud) {
     var baseActions = [];
     
     if (ud.type === "glue_can" || ud.type === "primer_can") {
-        console.log('[containers] канистра:', ud.type, 'volume:', ud.volume, 'content:', ud.content, 'open:', ud.open, 'cut:', ud.cut);
     }
     var out = [], src = anySource(), knife = held("knife"), tool = held("scraper") || held("roller") || held("rag") || held("knife") || held("tape_measure") || held("dustpan");
     var isCan = ud.type === "glue_can" || ud.type === "primer_can";

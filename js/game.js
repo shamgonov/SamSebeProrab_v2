@@ -919,7 +919,14 @@ window.GameLogic = {
             }
         }
     }
-    return acts;
+    // ДЕДУП по label (нижний регистр) — оставляем первый
+    var seen = {}, deduped = [];
+    for (var k = 0; k < acts.length; k++) {
+        var a = acts[k], key = (a.label || a.id || '').toLowerCase().trim();
+        if (!key || seen[key]) continue;
+        seen[key] = 1; deduped.push(a);
+    }
+    return deduped;
 },
      
      

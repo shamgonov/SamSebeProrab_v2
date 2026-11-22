@@ -1,59 +1,47 @@
 ﻿
-/* js/systems/tester-menu.js — меню для тестировщиков. */
+/* js/systems/tester-menu.js — панель тестировщика по клавише T. */
 (function () {
 "use strict";
-var menu = document.createElement('div');
-menu.id = 'tester-menu';
-menu.innerHTML = `
-<div id="tester-toggle" style="position:fixed; top:10px; left:10px; background:#2c3e50; color:#ecf0f1; padding:8px 12px; border-radius:6px; cursor:pointer; z-index:100; font-size:12px; font-weight:700;">🧪 Тест</div>
-<div id="tester-content" style="display:none; position:fixed; top:50px; left:10px; width:320px; max-height:70vh; overflow-y:auto; background:#2c3e50; color:#ecf0f1; padding:15px; border-radius:8px; z-index:100; font-size:13px; line-height:1.5;">
-    <h3 style="margin:0 0 10px 0; color:#ffb020;">🎮 Сам Себе Прораб</h3>
-    <p style="margin:0 0 10px 0;">Ты — мастер по ремонту. Твоя задача — сделать ремонт в комнате: снять старые обои, подготовить стены, поклеить новые.</p>
-    
-    <h4 style="margin:15px 0 8px 0; color:#4fc3f7;">📋 Что попробовать:</h4>
-    <ol style="margin:0; padding-left:20px;">
-        <li style="margin-bottom:6px;"><strong>Взять инструмент</strong> — наведись на предмет и нажми E</li>
-        <li style="margin-bottom:6px;"><strong>Снять обои</strong> — возьми скребок, зажми ЛКМ и води по стене</li>
-        <li style="margin-bottom:6px;"><strong>Намочить обои</strong> — возьми валик, обмакни в ведро с водой (R), води по обоям</li>
-        <li style="margin-bottom:6px;"><strong>Собрать мусор</strong> — возьми веник и совок, зажми ЛКМ</li>
-        <li style="margin-bottom:6px;"><strong>Вынести мусор</strong> — возьми мешок, иди к зелёному кубу у двери</li>
-        <li style="margin-bottom:6px;"><strong>Поклеить обои</strong> — возьми рулон, отмерь рулеткой, отрежь ножом, намажь клеем, приклей к стене</li>
-    </ol>
-    
-    <h4 style="margin:15px 0 8px 0; color:#4fc3f7;">🎯 Управление:</h4>
-    <div style="font-size:11px; line-height:1.6;">
-        <div><kbd style="background:#34495e; padding:2px 6px; border-radius:3px;">WASD</kbd> — ходить</div>
-        <div><kbd style="background:#34495e; padding:2px 6px; border-radius:3px;">Мышь</kbd> — смотреть</div>
-        <div><kbd style="background:#34495e; padding:2px 6px; border-radius:3px;">E</kbd> — взять/действовать (удерживай для меню)</div>
-        <div><kbd style="background:#34495e; padding:2px 6px; border-radius:3px;">ЛКМ</kbd> — работать инструментом (зажми и води)</div>
-        <div><kbd style="background:#34495e; padding:2px 6px; border-radius:3px;">Q</kbd> — положить предмет</div>
-        <div><kbd style="background:#34495e; padding:2px 6px; border-radius:3px;">R</kbd> — обмакнуть валик</div>
-        <div><kbd style="background:#34495e; padding:2px 6px; border-radius:3px;">I</kbd> — осмотреть предмет (наведись сначала)</div>
-    </div>
-    
-    <h4 style="margin:15px 0 8px 0; color:#4fc3f7;">✅ Прогресс:</h4>
-    <div id="tester-progress" style="font-size:11px;">Загрузка...</div>
-</div>
-`;
-document.body.appendChild(menu);
+var content = document.createElement('div');
+content.id = 'tester-content';
+content.style.cssText = 'display:none;position:fixed;top:50px;left:10px;width:340px;max-height:75vh;overflow-y:auto;background:rgba(20,27,38,.97);color:#e8edf4;padding:15px;border-radius:10px;z-index:200;font-size:13px;line-height:1.55;border:1px solid rgba(255,176,32,.4);box-shadow:0 16px 44px rgba(0,0,0,.6);';
+content.innerHTML =
+  '<h3 style="margin:0 0 10px;color:#ffb020;font-size:15px;">🧪 Тестовая панель (T — закрыть)</h3>' +
+  '<p style="margin:0 0 10px;">Ты мастер по ремонту. Сделай ремонт в комнате: сними старые обои, подготовь стену, наклей новые.</p>' +
+  '<h4 style="margin:14px 0 6px;color:#4fc3f7;">Что попробовать:</h4>' +
+  '<ol style="margin:0;padding-left:20px;font-size:12px;">' +
+  '<li>Подойди к инструменту → нажми E — взять</li>' +
+  '<li>Скребок в правую руку → зажми ЛКМ и води по фиолетовым обоям — они сдираются</li>' +
+  '<li>Валик в руку → R (обмакнуть в ведро) → зажми ЛКМ и води по обоям — они мокнут и темнеют</li>' +
+  '<li>Веник → зажми ЛКМ и води по полу — мусор сметается в кучу</li>' +
+  '<li>Совок → зажми ЛКМ по куче → E по мешку — вытряхнуть</li>' +
+  '<li>Мешок в руку → иди к зелёному кубу у двери → E — вынести мусор</li>' +
+  '<li>Рулетка в руку → ЛКМ точка А, ЛКМ точка Б на рулоне — замер</li>' +
+  '<li>Нож в руку → E по размотанному рулону → отрезать по замеру</li>' +
+  '</ol>' +
+  '<h4 style="margin:14px 0 6px;color:#4fc3f7;">Прогресс:</h4>' +
+  '<div id="tester-progress" style="font-size:11px;color:#93a1b1;">—</div>';
+document.body.appendChild(content);
 
-document.getElementById('tester-toggle').onclick = function() {
-    var content = document.getElementById('tester-content');
+document.addEventListener('keydown', function (e) {
+  if (e.code === 'KeyT' && !e.repeat) {
     content.style.display = content.style.display === 'none' ? 'block' : 'none';
-};
+  }
+});
 
-// Обновляем прогресс каждые 2 секунды
-setInterval(function() {
-    var data = window.GameData;
-    if (!data) return;
-    var progress = document.getElementById('tester-progress');
-    if (!progress) return;
-    
-    var tasks = [];
-    if (data.rightHand || data.leftHand) tasks.push('✓ Инструмент в руке');
-    if (data.trashCount > 0) tasks.push('✓ Мусор собран: ' + data.trashCount);
-    if (data.stamina < 100) tasks.push('✓ Работа выполнена (стамина упала)');
-    
-    progress.innerHTML = tasks.length ? tasks.join('<br>') : 'Начни работу — возьми инструмент (E)';
-}, 2000);
+var kl = document.querySelector('.lock-keys');
+if (kl && !kl.querySelector('[data-t]')) {
+  var d = document.createElement('div'); d.setAttribute('data-t', '1');
+  d.innerHTML = '<kbd>T</kbd><span>тестовая панель (для проверки)</span>'; kl.appendChild(d);
+}
+
+setInterval(function () {
+  var data = window.GameData; if (!data) return;
+  var pr = document.getElementById('tester-progress'); if (!pr) return;
+  var t = [];
+  if (data.rightHand || data.leftHand) t.push('✓ Инструмент в руке');
+  if (data.trashCount > 0) t.push('✓ Мусор собран: ' + data.trashCount);
+  if (data.stamina < 100) t.push('✓ Работаешь (стамина ' + Math.round(data.stamina) + ')');
+  pr.innerHTML = t.length ? t.join('<br>') : 'Начни: подойди к инструменту и нажми E';
+}, 1500);
 })();
