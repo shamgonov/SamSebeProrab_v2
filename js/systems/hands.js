@@ -7,10 +7,13 @@ var POS = { right: [0.15, -0.30, -0.52], left: [-0.27, -0.34, -0.60], two: [0, -
 function mass(o) { try { return R.getMass(o) || 2; } catch (e) { return 2; } }
 function radius(o) {
     var ud = o.userData;
-    if (ud._vmR) return ud._vmR;
+    if (ud._vmR && isFinite(ud._vmR) && ud._vmR > 0) return ud._vmR;
     var b = new THREE.Box3().setFromObject(o), s = new THREE.Vector3(); b.getSize(s);
-    ud._vmR = Math.max(0.06, s.length() * 0.5);
-    return ud._vmR;
+    var r = Math.max(0.06, s.length() * 0.5);
+    // Битый масштаб (NaN/Infinity) даёт битый Box3 — не кэшируем мусор
+    if (!isFinite(r) || r <= 0) return 0.2;
+    ud._vmR = r;
+    return r;
 }
 function prep(o) {
     var ud = o.userData;
@@ -21,6 +24,8 @@ function prep(o) {
 }
 function lerp(a, b, t) { return a + (b - a) * t; }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+// Временные объекты кадра: new в цикле на кадр запрещён правилами проекта
+var _off = new THREE.Vector3(), _eul = new THREE.Euler(), _q = new THREE.Quaternion();
 
 window.Hooks.onFrame(function (dt) {
     var cam = R.camera;
@@ -40,21 +45,27 @@ window.Hooks.onFrame(function (dt) {
         var work = !!GL.stroke && side === "right";
         var p = vm.two ? POS.two : (work ? POS.work : POS[side]);
         var target = vm.two ? 0.30 : 0.17;
-        
-        m.scale.setScalar(sc);
-        if (!m.userData._vmScale) m.userData._vmScale = m.scale.x;
-        var target = vm.two ? 0.30 : 0.17;
+        if (!m.userData._vmScale) m.userData._vmScale = m.scale.x || 1;
         var sc = clamp(target / radius(m), 0.22, 4) * (m.userData._vmScale || vm.base);
         m.scale.setScalar(sc);
-        var off = new THREE.Vector3(p[0] + bx + V.sx, p[1] + by + V.sy, p[2]);
-        off.applyQuaternion(cam.quaternion);
-        m.position.copy(cam.position).add(off);
-        var e = new THREE.Euler(vm.pitch + V.sy * 1.8 + (work ? -0.30 : 0), vm.yaw + V.sx * 1.8, vm.two ? 0 : (side === "left" ? 0.18 : -0.14), "YXZ");
-        m.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromEuler(e));
+        _off.set(p[0] + bx + V.sx, p[1] + by + V.sy, p[2]).applyQuaternion(cam.quaternion);
+        m.position.copy(cam.position).add(_off);
+        _eul.set(vm.pitch + V.sy * 1.8 + (work ? -0.30 : 0), vm.yaw + V.sx * 1.8, vm.two ? 0 : (side === "left" ? 0.18 : -0.14), "YXZ");
+        m.quaternion.copy(cam.quaternion).multiply(_q.setFromEuler(_eul));
         m.userData._vmActive = true;
     }
 });
 
+var oattach = R.attachToolToHand;
+R.attachToolToHand = function (mesh, side) {
+    if (mesh) {
+        // Сброс кэшей габаритов/масштаба: предмет мог прийти с битым scale из прошлых состояний
+        mesh.userData._vmR = 0;
+        mesh.userData._vmScale = 0;
+        if (!isFinite(mesh.scale.x) || !isFinite(mesh.scale.y) || !isFinite(mesh.scale.z)) mesh.scale.setScalar(1);
+    }
+    return oattach.call(this, mesh, side);
+};
 var odetach = R.detachToolToGround;
 R.detachToolToGround = function (side) {
     var m = this.heldToolMeshes[side];

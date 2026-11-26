@@ -108,6 +108,8 @@ function playCanSound(ud, action) {
         else if (action === "pour") window.GameAudio.pour(0.8);
     }
 }
+// Наружные переопределения ниже живут вне IIFE — им нужна глобальная ссылка
+window.playCanSound = playCanSound;
 window.Hooks.onAction(function (o, ud) {
     if (!ud) return [];
     var baseActions = [];
@@ -237,13 +239,13 @@ window.GameData.giveItemToHand = function (name, pref) {
     var res = oGive.call(this, name, pref);
     if (res) {
         var m = window.GameRenderer.heldToolMeshes[res];
-        if (m && (m.userData.type === "glue_can" || m.userData.type === "primer_can")) playCanSound(m.userData, "pickup");
+        if (m && (m.userData.type === "glue_can" || m.userData.type === "primer_can")) window.playCanSound(m.userData, "pickup");
     }
     return res;
 };
 var oFree = window.GameData.freeHand;
 window.GameData.freeHand = function (side) {
     var m = window.GameRenderer.heldToolMeshes[side];
-    if (m && (m.userData.type === "glue_can" || m.userData.type === "primer_can")) playCanSound(m.userData, "putdown");
+    if (m && (m.userData.type === "glue_can" || m.userData.type === "primer_can")) window.playCanSound(m.userData, "putdown");
     return oFree.call(this, side);
 };

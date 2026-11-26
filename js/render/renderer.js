@@ -1986,7 +1986,13 @@ window.GameRenderer = {
         if (!ud) return "concrete";
         if (ud.type === "wallpaper" || ud.type === "wallpaper_piece" || ud.type === "wallpaper_roll") return "paper";
         if (ud.surfaceMaterial) return ud.surfaceMaterial;
-        if (ud.type === "bucket" || ud.type === "tool" || ud.type === "sink" || ud.type === "knife") return "metal";
+        // Инструменты: материал по виду, иначе тряпка сохнет как металл
+        if (ud.type === "tool") {
+            if (ud.toolName === "rag") return "fabric";
+            if (ud.toolName === "roller" || ud.toolName === "broom") return "wood";
+            return "metal";
+        }
+        if (ud.type === "bucket" || ud.type === "sink" || ud.type === "knife") return "metal";
         if (ud.type === "glue_can" || ud.type === "primer_can" || ud.type === "tray") return "plastic";
         if (ud.type === "trashBag" || ud.type === "rag") return "fabric";
         return "concrete";
@@ -2022,8 +2028,15 @@ window.GameRenderer = {
     },
     tintWetProp: function (obj, wet) {
         var f = 1 - Math.min(0.34, wet * 0.34);
+        var oid = obj.id;
         obj.traverse(function (n) {
             if (!n.isMesh || !n.material || !n.material.color) return;
+            // Всегда клонируем, если материал ещё не закреплён за этим объектом —
+            // иначе изменится цвет у всех объектов, использующих тот же материал
+            if (!n.material.userData || n.material.userData._wetOwner !== oid) {
+                n.material = n.material.clone();
+                if (n.material.userData) n.material.userData._wetOwner = oid;
+            }
             if (n.userData._bc === undefined) n.userData._bc = n.material.color.getHex();
             var c = n.userData._bc;
             var rr = ((c >> 16) & 255) * f, gg = ((c >> 8) & 255) * f, bb = (c & 255) * f;
@@ -2182,16 +2195,8 @@ window.GameRenderer = {
                 }
             }
         }
-        for (i = this.wetProps.length - 1; i >= 0; i--) {
-            obj = this.wetProps[i]; ud = obj.userData;
-            rate = this.WET_RATE[this.wetMaterialOf(ud)] || 0.05;
-            ud.wetness = Math.max(0, (ud.wetness || 0) - rate * dt);
-            this.tintWetProp(obj, ud.wetness);
-            if (ud.wetness > 0.9 && Math.random() < 0.35) {
-                ud.wetness -= 0.12;
-                this.growSpill(obj.position.x, obj.position.z, "water", 0.03);
-            }
-        }
+        // Предметы (wetProps) сушит systems/itemstate.js — единый источник истины по влаге.
+        // Здесь оставлена только посуда/поверхности с UV-сеткой (wetRegistry), которую умеет только renderer.
     },
     render: function () {
         this.renderer.render(this.scene, this.camera);

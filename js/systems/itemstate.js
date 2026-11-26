@@ -36,7 +36,10 @@ var IS = window.IS = {
         if (!o || !o.userData) return null;
         var ud = o.userData;
         if (ud._is) return ud._is;
-        var p = P[ud.type] || { n: ud.name || "Объект", c: "Объект", m: "—", o: "—", ab: false, life: 1000, u: "циклов" };
+        // Инструменты хранят вид в toolName, а не в type — иначе паспорт теряет материал и впитываемость
+        var key = ud.type;
+        if (key === "tool" && ud.toolName) key = ud.toolName;
+        var p = P[key] || { n: ud.name || "Объект", c: "Объект", m: "—", o: "—", ab: false, life: 1000, u: "циклов" };
         if (ud.type === "surface" && SURF[ud.surfaceKind]) {
             var s = SURF[ud.surfaceKind];
             p = { n: s.n, c: "Конструкция (стационар)", m: s.m, o: s.o, ab: s.ab, life: 1e9, u: "—", fix: true };
@@ -54,7 +57,9 @@ var IS = window.IS = {
     wetOf: function (o) {
         if (!o || !o.userData) return 0;
         if (o.userData.type === "surface" || o.userData.type === "wallpaper") return R.wetnessOf(o);
-        var s = this.state(o); return s ? s.wet : 0;
+        var s = this.state(o);
+        if (s && s.wet > 0) return s.wet;
+        return o.userData.wetness || 0;
     },
     addWet: function (o, amt) {
         var s = this.state(o); if (!s) return 0;

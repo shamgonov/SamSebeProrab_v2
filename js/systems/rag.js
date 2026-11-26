@@ -17,15 +17,21 @@ window.Hooks.registerStroke({
     match: function (ud, o) {
         var m = ragMesh(); if (!m || !ud || !o) return false;
         var s = IS.state(m);
-        if (s.wet >= 0.95) return false;
-        if (IS.isPaper(o)) return false;
-        if (ud.type === "spill") return true;
-        return IS.wetOf(o) > 0.02;
+        if (ud.type === "spill") return s.wet < 0.95;
+        var wet = IS.wetOf(o);
+        // Поверхности/обои только вытираем — смачиваются валиком, не тряпкой
+        if (ud.type === "surface" || ud.type === "wallpaper") return wet > 0.02 && s.wet < 0.95;
+        if (wet > 0.02) {
+            // Влажный предмет вытираем, но впитавшую бумагу/ткань насухо не вывести
+            return s.wet < 0.95 && !IS.isPaper(o);
+        }
+        // Сухой впитывающий предмет мокрая тряпка смачивает (бумагу тоже можно намочить)
+        return s.wet > 0.15 && IS.absorbent(o);
     },
     update: function (c) {
         var m = ragMesh(), s = IS.state(m);
-        if (c.moved <= 0.002 && c.s.lastUV) { c.hud(1 - IS.wetOf(c.obj), 1 - s.wet, "ВЕДИ МЫШЬЮ — тряпка насыщена на " + Math.round(s.wet * 100) + "%", "протирание"); c.ring("wipe", false); c.sound("off", 0); return; }
-        var gained = 0;
+        if (c.moved <= 0.002 && (c.s.lastUV || c.s.lastPoint)) { c.hud(1 - IS.wetOf(c.obj), 1 - s.wet, "ВЕДИ МЫШЬЮ — тряпка насыщена на " + Math.round(s.wet * 100) + "%", "протирание"); c.ring("wipe", false); c.sound("off", 0); return; }
+        var gained = 0, gave = 0;
         if (c.ud.type === "spill") {
             if (c.uv) { R.wipeSpill(c.obj, c.uv, 1.4 - s.wet); gained = 0.06 * c.delta * 6; }
             if ((c.ud._wipe || 0) >= 1 || (c.ud._volume || 0) <= 0.01) {
@@ -42,17 +48,29 @@ window.Hooks.registerStroke({
                 }
             } else if (c.uv) { gained += R.dryStamp(c.obj, c.uv, 0.2) * 0.012; }
         } else {
-            gained = IS.takeWet(c.obj, c.moved * 3.2 * (1 - s.wet));
-            if (gained > 0) c.fx("wipe", 1);
+            var target = IS.wetOf(c.obj);
+            if (s.wet > target + 0.03 && IS.absorbent(c.obj)) {
+                // Мокрая тряпка отдаёт влагу сухому впитывающему предмету
+                var give = Math.min(s.wet - target, c.moved * 4.0);
+                if (give > 0) {
+                    IS.addWet(c.obj, give);
+                    s.wet = Math.max(0, s.wet - give * 0.55);
+                    gave = give;
+                    c.fx("water", 1);
+                }
+            } else {
+                gained = IS.takeWet(c.obj, c.moved * 3.2 * (1 - s.wet));
+                if (gained > 0) c.fx("wipe", 1);
+            }
         }
-        s.wet = Math.min(1, s.wet + gained);
-        s.wrung = false;
-        if (gained > 0) { IS.use(m, 0.02); c.fx("wipe", 1); }
+        if (gained > 0) s.wet = Math.min(1, s.wet + gained);
+        if (gave > 0 || gained > 0) { s.wrung = false; IS.use(m, 0.02); }
         m.userData.wetness = s.wet; R.tintWetProp(m, s.wet);
         D.stamina = Math.max(0, D.stamina - 0.18);
         sync();
         c.ring("wipe", c.moved > 0.002); c.sound("wipe", c.moved);
-        c.hud(1 - IS.wetOf(c.obj), 1 - s.wet, s.wet > 0.8 ? "тряпка почти насыщена — отожми" : "води мышью — влага уходит в тряпку", "протирание");
+        var tip = s.wet > 0.8 ? "тряпка почти насыщена — отожми" : (gave > 0 ? "предмет намокает" : "води мышью — влага уходит в тряпку");
+        c.hud(1 - IS.wetOf(c.obj), 1 - s.wet, tip, "протирание");
         if (IS.wetOf(c.obj) <= 0.02) { c.hint("Насухо. Тряпка влажная на " + Math.round(s.wet * 100) + "%"); if (window.GameAudio) window.GameAudio.success(); c.end(); }
         if (s.wet >= 0.99) { c.hint("Тряпка насыщена — больше не берёт. Отожми"); c.end(); }
     },

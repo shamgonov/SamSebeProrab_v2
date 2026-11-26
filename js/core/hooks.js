@@ -48,6 +48,8 @@ function makeCtx(self, s, delta) {
     var ud = obj.userData || {};
     var uv = (hit && hit.uv) ? { x: hit.uv.x, y: hit.uv.y } : null;
     var moved = (uv && s.lastUV) ? Math.hypot(uv.x - s.lastUV.x, uv.y - s.lastUV.y) : 0;
+    // Предметы без UV: смещение считаем по точке попадания, иначе проход по предмету «не двигается»
+    if (!uv && hit && hit.point && s.lastPoint) moved = hit.point.distanceTo(s.lastPoint);
     return {
         game: self, R: R, obj: obj, ud: ud, hit: hit, uv: uv, moved: moved, delta: delta, s: s,
         end: function () { self.endStroke(); },
@@ -63,10 +65,6 @@ GL.loop = function () {
     var now = performance.now();
     var dt = Math.min(0.1, (now - (H._t || now)) / 1000); H._t = now;
     H.runFrame(dt);
-};
-GL.getContextActions = function (obj, ud) {
-    var acts = O.getContextActions.call(this, obj, ud);
-    return acts.concat(H.actions(obj, ud));
 };
 GL.buildHint = function (ud) {
     var obj = this.lastHit ? this.resolveInteractable(this.lastHit.object) : null;
@@ -98,9 +96,13 @@ GL.updateStroke = function (delta) {
         this.renderStrokeHUD(); return;
     }
     var c = makeCtx(this, s, delta);
-    if (c.obj !== s.obj) { s.obj = c.obj; s.lastUV = null; s.announced = false; }
+    if (c.obj !== s.obj) { s.obj = c.obj; s.lastUV = null; s.lastPoint = null; s.announced = false; }
     def.update(c);
-    if (this.stroke === s) { s.lastUV = c.uv; s.speed = c.moved; }
+    if (this.stroke === s) {
+        s.lastUV = c.uv;
+        if (c.hit && c.hit.point) s.lastPoint = c.hit.point.clone(); else s.lastPoint = null;
+        s.speed = c.moved;
+    }
 };
 GL.renderStrokeHUD = function () {
     var s = this.stroke;

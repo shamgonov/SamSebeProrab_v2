@@ -387,6 +387,8 @@ window.GameLogic = {
              if (n.isMesh && n.geometry && n.geometry.type === 'CylinderGeometry' &&
                  n.geometry.parameters && n.geometry.parameters.radiusTop === 0.05) {
                  n.material.color.setHex(color);
+                 // База затемнения от влаги должна следовать за цветом состава
+                 n.userData._bc = color;
              }
          });
      },
@@ -459,7 +461,11 @@ window.GameLogic = {
              var c = colors[state] || 0x8d8d8d;
              mesh.traverse(function (n) {
                  if (n.isMesh && n.geometry && n.geometry.type === "CylinderGeometry" &&
-                     n.geometry.parameters && n.geometry.parameters.radiusTop === 0.05) n.material.color.setHex(c);
+                     n.geometry.parameters && n.geometry.parameters.radiusTop === 0.05) {
+                     n.material.color.setHex(c);
+                     // База затемнения от влаги должна следовать за цветом состава
+                     n.userData._bc = c;
+                 }
              });
          }
          this.renderHeldItems();
@@ -575,11 +581,26 @@ window.GameLogic = {
                 add({ id: "wetrag", label: "Намочить тряпку", icon: "🧽",
                     disabled: !tapOpen(), reason: "Кран закрыт",
                     duration: 2.0, progress: "Смачивание тряпки",
-                    onDone: function () { data.ragWet = true; self.showHintText("Тряпка мокрая"); self.renderHeldItems(); } });
+                    onDone: function () {
+                        var m = R.heldToolMeshes[data.handWith("rag")];
+                        if (m && window.IS) window.IS.addWet(m, 0.6);
+                        data.ragWet = true;
+                        self.showHintText("Тряпка мокрая"); self.renderHeldItems();
+                    } });
                 add({ id: "washrag", label: "Постирать тряпку", icon: "🫧",
                     disabled: !tapOpen(), reason: "Кран закрыт",
                     duration: 3.2, progress: "Стирка тряпки",
-                    onDone: function () { data.ragWet = true; data.ragDirty = false; self.showHintText("Тряпка чистая и мокрая"); self.renderHeldItems(); } });
+                    onDone: function () {
+                        var m = R.heldToolMeshes[data.handWith("rag")];
+                        if (m && window.IS) {
+                            var s = window.IS.state(m);
+                            s.wet = 0.85; s.wrung = false; s.dirt = 0;
+                            m.userData.wetness = 0.85;
+                            R.tintWetProp(m, 0.85);
+                        }
+                        data.ragWet = true; data.ragDirty = false;
+                        self.showHintText("Тряпка чистая и мокрая"); self.renderHeldItems();
+                    } });
             }
             return acts;
         }
@@ -805,7 +826,8 @@ window.GameLogic = {
     var a = this.menu.items[this.menu.index];
     this.closeMenu();
     this.lastHit = null;
-    this.keys.e = false;
+    // keys.e НЕ сбрасываем: если действие выбрано удержанием E, игрок продолжает держать —
+    // процесс должен идти с прогресс-баром и прерываться отпусканием
     this.eHeldAt = 0;
     if (window.GameData.ui) { window.GameData.ui.currentHint = ""; window.GameData.ui.hintVisible = false; }
     this.startAction(a);
@@ -860,7 +882,10 @@ window.GameLogic = {
     updateProcess: function (dt) {
     var p = this.process;
     if (!p) return;
-    if (!this.keys.e) { this.cancelProcess(); return; }
+    // Процесс идёт, пока зажата E. Если запущен мышью/коротким тапом — E уже отпущена,
+    // поэтому отменяем только после того, как удержание реально началось (armed).
+    if (this.keys.e) p.armed = true;
+    else if (p.armed) { this.cancelProcess(); return; }
     p.t += dt;
     if (p.a.onTick) p.a.onTick(dt, p);
     var f = Math.min(1, p.t / p.dur);
@@ -1030,7 +1055,7 @@ window.GameLogic = {
              if (window.GameAudio) window.GameAudio.setStroke("off", 0);
              this.renderStrokeHUD(); return;
          }
-         if (obj !== s.obj) { s.obj = obj; s.lastUV = null; s.announced = false; }
+         if (obj !== s.obj) { s.obj = obj; s.lastUV = null; s.lastPoint = null; s.announced = false; }
          var ud = obj.userData;
          var nrm = R._fxN || (R._fxN = new THREE.Vector3());
          if (hit.face) nrm.copy(hit.face.normal).transformDirection(hit.object.matrixWorld); else nrm.set(0, 1, 0);
@@ -1038,6 +1063,12 @@ window.GameLogic = {
          var uv = hasUV ? { x: hit.uv.x, y: hit.uv.y } : { x: 0.5, y: 0.5 };
          var moved = s.lastUV ? Math.hypot(uv.x - s.lastUV.x, uv.y - s.lastUV.y) : 0;
          if (!hasUV) moved = Math.min(0.05, (Math.abs(this._lastYawDiff || 0) + Math.abs(this._lastPitchDiff || 0)) * 2.5);
+         // Для предметов без UV — считаем смещение по позиции попадания
+         if (!hasUV && hit.point && s.lastPoint) {
+             var dp = hit.point.distanceTo(s.lastPoint);
+             if (dp > moved) moved = dp;
+         }
+         if (!hasUV && hit.point) { s.lastPoint = hit.point.clone(); }
          var fresh = 0, sat = 0;
          var chargeUse = 0;
          if (kind === "wipe") {
@@ -1064,14 +1095,12 @@ window.GameLogic = {
                          var t2 = j / st2;
                          fresh += R.dryStamp(obj, { x: s.lastUV.x + (uv.x - s.lastUV.x) * t2, y: s.lastUV.y + (uv.y - s.lastUV.y) * t2 }, data.ragWet ? 0.30 : 0.16);
                      }
-                     data.ragWet = true;
                      data.stamina = Math.max(0, data.stamina - 0.25);
                  } else if (!s.lastUV && hasUV) { R.dryStamp(obj, uv, 0.2); }
              } else {
                  R.registerWetProp(obj);
                  ud.wetness = Math.max(0, (ud.wetness || 0) - moved * 3.5);
                  R.tintWetProp(obj, ud.wetness);
-                 data.ragWet = true;
                  fresh = moved > 0.002 ? 1 : 0;
              }
              if (R.wetnessOf(obj) <= 0.02) {
@@ -1159,7 +1188,7 @@ window.GameLogic = {
          var R = window.GameRenderer, data = window.GameData;
          var uv = (this.lastHit && this.lastHit.uv) ? this.lastHit.uv : null;
          if (kind === "wipe") { if (uv) R.wipeSpill(t.obj, uv, data.ragWet ? 1.2 : 0.6); this.showHintText("Зажми ЛКМ и веди мышью"); return; }
-         if (kind === "dry") { if (uv && (t.ud.type === "surface" || t.ud.type === "wallpaper")) R.dryStamp(t.obj, uv, 0.25); else { R.registerWetProp(t.obj); t.ud.wetness = Math.max(0, (t.ud.wetness || 0) - 0.15); R.tintWetProp(t.obj, t.ud.wetness); } data.ragWet = true; this.showHintText("Зажми ЛКМ и веди мышью — вытереть насухо"); return; }
+         if (kind === "dry") { if (uv && (t.ud.type === "surface" || t.ud.type === "wallpaper")) R.dryStamp(t.obj, uv, 0.25); else { R.registerWetProp(t.obj); t.ud.wetness = Math.max(0, (t.ud.wetness || 0) - 0.15); R.tintWetProp(t.obj, t.ud.wetness); } this.showHintText("Зажми ЛКМ и веди мышью — вытереть насухо"); return; }
          if (kind === "wet") {
              if (!(data.rollerCharge > 0)) { this.showHintText("Валик сухой — обмакни в ведро (R)"); return; }
              if (t.ud.type === "surface" && uv) { R.wetStamp(t.obj, uv, 0.2); data.rollerCharge = Math.max(0, data.rollerCharge - 0.01); }

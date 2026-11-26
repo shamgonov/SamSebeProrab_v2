@@ -30,6 +30,7 @@ function soakAct(label, sec, water, done) {
         duration: sec, progress: "Замачивание валика",
         onDone: function () {
             s.dirt = Math.max(0, s.dirt - 0.85); s.wet = 1; s.wrung = false;
+            m.userData.wetness = 1;
             IS.use(m, 3); done();
             window.GameLogic.showHintText("Ворс отмыт. Загрязнение " + Math.round(s.dirt * 100) + "%");
             if (window.GameLogic.paintRoller) window.GameLogic.paintRoller(m, D.rollerState);

@@ -1,0 +1,5 @@
+# Временный профиль Chrome для CDP-тестов
+.chrome-cdp/
+
+_archive/
+.chrome-cdp/
