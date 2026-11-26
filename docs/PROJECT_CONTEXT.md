@@ -5,39 +5,51 @@
 
 **Принцип: ВСЁ КАК В ЖИЗНИ.** У каждого объекта есть состояние, действие доступно только при выполненных условиях, длительные операции идут через удержание E с прогресс-баром, прерываются отпусканием, частичный результат сохраняется.
 
-Репозиторий: https://github.com/shamgonov/SamSebeProrab
+Репозиторий: https://github.com/shamgonov/SamSebeProrab_v2
 Рабочая копия: E:\SamSebeProrab_v2
-Стек: Vanilla JS + Three.js r128 (CDN: unpkg) + HTML/CSS. Без сборщиков, без npm.
+Документ: docs/PROJECT_CONTEXT.md
+Стек: Vanilla JS + Three.js r128 — локальный js/lib/three.min.js (офлайн, CDN не используется) + HTML/CSS. Без сборщиков, без npm.
 
 ## Архитектура v2
 
 ### Файловая структура
 /
 ├── index.html              # Точка входа; порядок скриптов критичен
-├── PROJECT_CONTEXT.md      # Этот файл
+├── README.md
+├── .gitignore              # _archive/, .chrome-cdp/
+├── _audit_test.js          # Unit-тест влаги (Node, без браузера) — 17 проверок
+├── _cdp_test_v2.js         # CDP-тест: материалы / влага / руки — 16 проверок
+├── _cdp_test_v3.js         # CDP-тест: производительность, высыхание, цвет — 13 проверок
+├── _cdp_test_v4.js         # CDP-тест: все типы предметов, реальные процессы — 11 проверок
 ├── css/style.css
 ├── docs/
 │   ├── 00-ARCHITECTURE.md
-│   └── REGRESSION.md
+│   ├── PROJECT_CONTEXT.md  # Этот файл
+│   └── REGRESSION.md       # Ручной чек-лист после рефакторинга
 └── js/
     ├── core/
     │   ├── constants.js, events.js, keys.js, utils.js
-    │   ├── event-bus.js, debug.js
+    │   ├── event-bus.js, debug.js, changelog.js
     │   └── hooks.js          # Шина расширения (onFrame/onAction/onInfo/onHint/registerStroke)
     ├── defs/
     │   └── items.js, materials.js, reactions.js
+    ├── lib/
+    │   └── three.min.js      # Three.js r128 локально (офлайн, CDN не используется)
     ├── systems/
     │   ├── audio.js          # Процедурный звук (вода, шорох, щелчки)
     │   ├── physics.js        # Скелет (физика пока в renderer.js)
     │   ├── interaction.js    # Скелет
+    │   ├── wet-sync.js       # Единый источник влаги: ud.wetness ↔ IS.state().wet
     │   ├── itemstate.js      # Паспорт, износ, циклы, влага, грязь
     │   ├── rag.js            # Тряпка: насыщение, протирание, отжим
     │   ├── soak.js           # Загрязнение валика, замачивание, валик в ванночке
     │   ├── hands.js          # Визуал предмета в руке, покачивание, колесо, F, I
     │   ├── visuals.js        # Уровень жидкости, капли, мусор в мешке
-│   ├── tracks.js         # Следы обуви (вода/клей/грунт)
-│   ├── containers.js     # Вытекание, разрез канистры, хранение инструментов
-│   └── wet-sync.js       # Единый источник влаги: синхронизация ud.wetness ↔ IS.state().wet
+    │   ├── tracks.js         # Следы обуви (вода/клей/грунт)
+    │   ├── containers.js     # Вытекание, разрез канистры, хранение инструментов
+    │   ├── fixes.js          # Точечные фиксы поведения
+    │   ├── unroll.js         # Раскатка рулона обоев
+    │   └── tester-menu.js    # Меню тестировщика
     ├── render/
     │   └── renderer.js       # GameRenderer: графика + физика (монолит, ждёт разделения)
     ├── ui/hud.js             # Скелет HUD
@@ -46,20 +58,38 @@
     └── game.js               # GameLogic: ввод, роутинг, HUD
 
 ### Порядок загрузки скриптов в index.html (критично)
-core/* → defs/* → data.js → systems/audio.js → systems/physics.js → render/renderer.js → systems/interaction.js → ui/hud.js → game.js → core/hooks.js → systems/itemstate.js → systems/rag.js → systems/soak.js → systems/hands.js → systems/visuals.js → systems/tracks.js → systems/containers.js
+Фактический порядок (строки 63–92 index.html, проверено 2026-11-25):
+
+js/lib/three.min.js → core/constants.js → core/events.js → core/keys.js → core/utils.js → core/event-bus.js → core/debug.js → defs/items.js → defs/materials.js → defs/reactions.js → data.js → systems/audio.js → systems/physics.js → render/renderer.js → systems/interaction.js → ui/hud.js → game.js → core/hooks.js → **systems/wet-sync.js** → systems/itemstate.js → systems/rag.js → systems/soak.js → systems/hands.js → systems/visuals.js → systems/tracks.js → systems/containers.js → systems/fixes.js → systems/unroll.js → systems/tester-menu.js → core/changelog.js
+
+Почему именно так:
+- **three.min.js — первым.** `renderer.js` вызывает `new THREE.Scene()` сразу при загрузке модуля.
+- `data.js` до `renderer.js` — `GameRenderer.init()` читает `GameData.world` и `GameData.player`.
+- `renderer.js` до `game.js` — `GameLogic` обращается к `GameRenderer.camera`.
+- `core/hooks.js` строго **после** `game.js` — он патчит методы `GameLogic` и защищён флагом `GL.__hooked`.
+- `systems/wet-sync.js` подключается **ДО** `systems/itemstate.js` (так задумано: его `onFrame` регистрируется раньше и не затирает сушку itemstate). Порядок wet-sync ↔ itemstate менять местами нельзя без перепроверки влаги.
+- Все `systems/*` идут после `core/hooks.js`, иначе `window.Hooks` ещё не существует.
 
 ### Разделение ответственности — ЦЕЛЬ
 - data.js — только данные.
 - render/renderer.js — только графика (физика уйдёт в systems/physics.js).
 - game.js — только ввод и роутинг (действия уйдут в systems/interaction.js, HUD в ui/hud.js).
 - defs/* — чистые данные. core/* — инфраструктура.
-- **Новые фичи = один файл в js/systems + строка в index.html. game.js и renderer.js больше не правятся.**
+- **Новая фича → новый файл в `js/systems/` + подключение через Hooks + строка в `index.html`.**
+- **Фикс существующего поведения → точечная правка внутри объекта `GameLogic` / `GameRenderer`.**
+- Новые методы в монолиты (`game.js`, `renderer.js`) не добавляем — только правим уже существующие.
 
 ### Разделение ответственности — ТЕКУЩЕЕ (честно)
 - renderer.js — графика + физика 2.0 + ghost + рулетка + мазки по UV + влажность + FX (монолит).
 - game.js — ввод + логика + HUD + хуки (монолит, но с точками расширения).
 - hooks.js — шина: onFrame/onAction/onInfo/onHint/registerStroke.
 - core/, defs/, systems/ — модули, подключаются через хуки.
+
+### Легаси-патчи (НЕ ЗАПУСКАТЬ)
+- 45 файлов `patch_a1_roller.js` … `patch_z_unroll.js` перенесены в `_archive/` (папка в `.gitignore`) и удалены из репозитория коммитом `71cd9ab`.
+- Это снимки **старой** архитектуры: полная перезапись `js/game.js`, `js/render/renderer.js`, `index.html` или `css/style.css`. Ни одного современного метода (`Hooks`, `IS.state`, `wet-sync`, `rollerCharge`) в них нет.
+- **Запуск любого патча уничтожит текущие исправления** (изоляцию материалов, wet-sync, локальный three.js, hands.js).
+- Восстановление отдельного файла для чтения: `git show b45c3a1:patch_имя.js > patch_имя.js` (источник — коммит `b45c3a1`, до чистки).
 
 ## Реализованные механики
 
@@ -78,7 +108,7 @@ core/* → defs/* → data.js → systems/audio.js → systems/physics.js → re
 [x] Визуал предмета в руке: покачивание, инерция, рабочая подача
 [x] Двуручный хват (≥25 кг)
 
-### Модуль 1.5: Подготовка стен и жидкости ✅
+### Модуль 1.5: Подготовка стен и жидкости 🟡
 [x] Умывальник с краном (вентиль, струя, процедурный шум воды)
 [x] Ведро (10 л) — наполнение из умывальника (E, удержание), слив в раковину/на пол
 [x] Канистры грунтовки и клея (5 л) — переливание в ведро/ванночку, вытекание лёжа
@@ -133,7 +163,9 @@ core/* → defs/* → data.js → systems/audio.js → systems/physics.js → re
 | Q (короткое) | Положить предмет / отменить процесс |
 | Q (удержание 400 мс) | Аккуратно поставить предмет перед собой |
 | Tab | Сменить руки |
-| R | Обмакнуть валик из ведра |
+| R | Быстрая зарядка валика (валик в руке, ведро — в другой) |
+| G | Скомкать кусок обоев в комок |
+| E → «Отжать» | Отжим тряпки в ведро / раковину / ванночку / на пол / в канистру |
 | F | Переворот куска / смена позы предмета |
 | I | Осмотреть предмет в руке (карточка) |
 | M | Звук вкл/выкл |
@@ -141,24 +173,37 @@ core/* → defs/* → data.js → systems/audio.js → systems/physics.js → re
 | Колесо | Поворот предмета (тяжёлое — медленнее), Shift — наклон |
 | ЛКМ/ПКМ (рулетка) | Точка А / точка Б / сброс |
 
+> Проверка кода 2026-11-27: `KeyG` в `js/` не найден (поле `ud.crumpled` читается в renderer.js, но нигде не выставляется); `R` вызывает только `quickChargeRoller()` — нужны валик в руке + ведро в другой. Отжим тряпки реально работает через меню E.
+
 ## Состояние игры (GameData)
 Ключевые поля: world, player, ui{currentHint, hintVisible}, stamina/maxStamina, trashCount/maxTrash,
 dustpanFill/dustpanMax, rightHand/leftHand, rollerState, rollerCharge/rollerChargeMax,
 ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, wetItems, rustLevel, history[]
 Методы: giveItemToHand, freeHand, handWith, switchTool, addHistory
 
+> ⚠️ `ragWet`, `ragDirty` — **производные, ТОЛЬКО ЧТЕНИЕ**.
+> Источник истины: `IS.state().wet` / `IS.state().dirt` (паспорт предмета).
+> Запись в `data.ragWet` создаёт ложный фронт (`false → true`) в wet-sync.js и «намачивает» тряпку без причины — баг №2 аудита 2026-11-25. Флаги обновляет только `wet-sync.js` (`ragWet = rs.wet > 0.15`).
+> Правильный способ намочить/испачкать предмет — `IS.addWet(obj, литры)` / `IS.state(obj)`.
+
 ## Известные дыры v2 🔴
 [ ] Меню предметов в руке — нужно переосмыслить атомарность действий (временный кулдаун 300 мс)
 [ ] Q: короткое/удержание — UX требует доработки (иногда конфликтует с меню)
 [ ] Возврат крышки на канистру — не всегда находит крышку
 [ ] Визуал уровня воды в ведре — виден, но требует проверки прозрачности
-[ ] Таймер высыхания валика/тряпки
-[ ] Фантом-размещение переносимых материалов
-[ ] Меню резки с произвольным размером (пресеты)
-[ ] G — скомкивание куска
 [ ] Модуль 2: окна
 
 ## История изменений
+### 2026-11-27 (документация)
+- ✅ docs: устранены противоречия дыр/истории, актуализирован порядок скриптов, добавлены разделы Регрессия и Hooks API
+- ✅ Из «Известных дыр v2» убраны 4 пункта, дублировавшие историю 2026-11-20 (фантом-размещение, пресеты резки, G-скомкивание, таймер высыхания) — остались в «Планах развития»
+- ✅ Порядок скриптов сверен с `index.html` (строки 63–92): `three.min.js` первым, `wet-sync.js` до `itemstate.js` (намеренно), `hooks.js` после `game.js`
+- ✅ GameData: `ragWet`/`ragDirty` помечены как производные (только чтение); источник истины `IS.state().wet/.dirt`
+- ✅ Правила: новая фича = файл в `js/systems/` + Hooks + строка в `index.html`; фикс = точечная правка в монолите; запрет мутировать общий материал; `playCanSound` в `window`
+- ✅ Патчи: 45 легаси-файлов в `_archive/` (gitignored), удалены коммитом `71cd9ab`, восстановление `git show b45c3a1:patch_имя.js`
+- ✅ Добавлены разделы «Регрессия» (17 + 16 + 13 + 11 проверок) и «Hooks API» (реальные сигнатуры из `js/core/hooks.js`)
+- ⚠️ Уточнение по коду: `KeyG` в `js/` не найден, `startGhost`/`updateGhost` определены, но не вызываются, пресетов резки нет — эти механики числятся в «Планах развития», а не в дырах
+
 ### 2026-11-22 (ночь, руки + влага: комплексный фикс)
 - ✅ hands.js: устранён `m.scale.setScalar(sc)` до объявления `sc` (масштаб = NaN → предмет в руке невидим)
 - ✅ hands.js: `radius()` не кэширует NaN/Infinity; при взятии сбрасываются `_vmR`/`_vmScale`, битый scale нормализуется
@@ -236,6 +281,46 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 ### 2026-11-18
 - ✅ База снятия обоев, подметание и мусор, вынос мешка, физика, ведро и умывальник
 
+## Регрессия
+Автотесты (гонять **перед каждым коммитом**, все проверки должны быть зелёными):
+
+| Файл | Команда | Проверок | Что покрывает |
+| --- | --- | --- | --- |
+| `_audit_test.js` | `node _audit_test.js` | 17 | Node + настоящий THREE r128: сушка, `ragWet` не добавляет влагу сам, передача влаги тряпкой, намокание предмета, валик после заряда, замачивание при нуле, скорость сушки, `updateWetness` не сушит предметы, грязь из флага |
+| `_cdp_test_v2.js` | `node _cdp_test_v2.js` | 16 | Изоляция материалов (`tintWetProp`), двойное намокание, соседний объект не меняет цвет, влага не восстанавливается, `rollerState="water"` не сбрасывается, 5 инструментов в руках, NaN-чистота, возврат в сцену |
+| `_cdp_test_v3.js` | `node _cdp_test_v3.js` | 13 | Производительность (100 циклов: материалов/детей/объектов не растёт), высыхание, цвет валика после высыхания = базовый, обе руки видны, ходьба/поворот без NaN, работа с поверхностью без NaN |
+| `_cdp_test_v4.js` | `node _cdp_test_v4.js` | 11 | Все типы предметов (bucket/knife/tape_measure/primer_can/tray), переключение 5 инструментов, затемнение при намокании, `IS.wet == ud.wetness`, цвет валика по составу, процессы «Намочить/Постирать тряпку», отжим не восстанавливает влагу, ошибки консоли |
+
+CDP-тесты требуют запущенного headless Chrome с отладочным портом:
+```
+"C:/Program Files/Google/Chrome/Application/chrome.exe" --headless=new --remote-debugging-port=9222 --disable-gpu --window-size=1280,800 --user-data-dir="E:/SamSebeProrab_v2/.chrome-cdp" "file:///E:/SamSebeProrab_v2/index.html"
+```
+- `WS`-адрес (`ws://127.0.0.1:9222/devtools/page/<ID>`) прописан в начале каждого `_cdp_test_vN.js`; **ID страницы меняется при каждом запуске Chrome** — взять актуальный из `http://127.0.0.1:9222/json`.
+- Профиль `.chrome-cdp/` в `.gitignore` — в репозиторий не попадает, удалять не нужно.
+- `docs/REGRESSION.md` — ручной чек-лист (базовая функциональность, Модуль 1, UI) для проверки глазами после крупных правок.
+
+## Hooks API
+Шина расширения: `js/core/hooks.js`, глобальный объект `window.Hooks`. Подключается после `game.js` и `renderer.js`; монтирует свои обёртки один раз (`GL.__hooked`).
+
+Регистрация:
+- `Hooks.onFrame(f)` — `f(dt)` вызывается каждый кадр после `GameLogic.loop`; `dt` в секундах (≤ 0.1).
+- `Hooks.onAction(f)` — `f(obj, userData)` → массив действий или `null`. Действие: `{id, label, icon, run, disabled, reason, duration, progress, onTick(dt), onDone, autoDone(), onCancel}`. Дедуп по `id || label` (нижний регистр); первое совпадение побеждает.
+- `Hooks.onInfo(f)` — `f(obj, userData)` → массив `[{k, v}]` для карточки предмета (I). Результаты всех хуков конкатенируются.
+- `Hooks.onHint(f)` — `f(obj, userData)` → строка подсказки или `null`; **первый не-null побеждает**, иначе работает штатный `buildHint`.
+- `Hooks.registerStroke(d)` — регистрирует инструмент-проход. `d = {id, match(ud, obj) → bool, update(ctx), dab(ctx), canStart(obj, ud, game) → bool}`. `update`/`dab` получают `ctx` (см. ниже). `matchStroke` возвращает первый подходящий `id`, `strokeKindFor` отдаёт его вместо штатного.
+- `Hooks.strokeDef(id)` — определение прохода по `id` (`null`, если не зарегистрирован).
+- `Hooks.runFrame(dt)` — прогон всех `onFrame` (вызывается из обёртки `loop`).
+- `Hooks.actions(o, u)` / `Hooks.info(o, u)` / `Hooks.hint(o, u)` / `Hooks.matchStroke(u, o)` — агрегаторы, вызываются монолитами.
+
+`ctx` (объект прохода, `makeCtx`):
+```
+{ game, R, obj, ud, hit, uv, moved, delta, s,
+  end(), hint(t), hud(pct, res, tip, title), fx(kind, n), ring(kind, moving), sound(kind, speed) }
+```
+- `moved` — смещение по UV (для предметов без UV — по `hit.point`), `delta` — секунды с прошлого кадра.
+- `hud(...)` заполняет верхнюю панель прохода; `fx` — частицы, `ring` — кольцо контакта, `sound` — шум инструмента.
+- Обёрнуты: `loop`, `getContextActions`, `buildHint`, `strokeKindFor`, `beginStroke`, `updateStroke`, `renderStrokeHUD`, `dabAtTarget`, `describeTarget`.
+
 ## Планы развития
 Ближайшие задачи:
 1. Доработать UX меню предметов в руке (атомарность действий без кулдауна)
@@ -249,12 +334,14 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 Критические:
 - **ЗАПРЕЩЕНЫ** PowerShell Set-Content / Out-File / .Replace() / echo >> — ломают кодировку. Правки через node-скрипт с самопроверкой: после записи читать файл обратно и печатать ЧЕК/ОТКАЗ.
 - Изменение >15 строк или новый файл — полный контент файла или скрипт-генератор. Скрипты не должны дублировать методы и данные.
-- Новые методы — ВНУТРИ объекта GameLogic / GameRenderer, перед закрывающей `};`.
-- Поля рук строго rightHand / leftHand.
+- **Новая фича** → файл в `js/systems/` + Hooks + строка в `index.html`.
+- **Фикс существующего** → точечная правка внутри объекта `GameLogic`/`GameRenderer`, перед закрывающей `};`. Новые методы в монолиты не добавляем.
+- Поля рук строго `rightHand` / `leftHand`.
 - Кодировка: UTF-8 с BOM для файлов с кириллицей.
-- После каждой правки: node --check по изменённому файлу.
+- После каждой правки: `node --check` по изменённому файлу.
 - Не трогать файлы вне задачи.
-- **Новые фичи = один файл в js/systems + строка в index.html. game.js и renderer.js больше не правятся.**
+- **Не мутировать общий материал** — клонировать перед затемнением/влажностью (`tintWetProp`).
+- `playCanSound` живёт в `window`, не в IIFE `GameLogic`.
 Архитектурные:
 - Правая рука = активный инструмент (getTool читает rightHand).
 - Подсказки строятся в buildHint() по паре (тип объекта + инструмент).
@@ -266,5 +353,5 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 ## Как обновлять этот файл
 После каждого внедрения: добавить запись в «Историю изменений» (дата + список ✅), перенести пункты `- [ ]` → `- [x]` в «Реализованных механиках», обновить «Управление» и «Состояние игры» при новых полях/клавишах, закрыть дыры в списке «Известные дыры v2». Старые записи истории НЕ удалять.
 
-Последнее обновление: 2026-11-22 (ночь)
-Текущий статус: v2 играбелен (Модуль 1 + Модуль 1.5 + физика влаги + хуки). Следующие шаги: доработка UX меню предметов в руке, закрытие дыр v2, Модуль 2 (окна).
+Последнее обновление: 2026-11-27
+Текущий статус: v2 играбелен (Модуль 1 ✅, Модуль 1.5 🟡, физика влаги ✅, хуки ✅). Следующие шаги: доработка UX меню предметов в руке, закрытие дыр v2, Модуль 2 (окна).
