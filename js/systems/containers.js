@@ -7,7 +7,14 @@ var NECK = { glue_can: [0.08, 0.43, 0], primer_can: [0.08, 0.43, 0], bucket: [0,
 function isCont(ud) { return ud && (ud.type === "bucket" || ud.type === "tray" || ud.cut); }
 function cap(ud) { return ud.cut ? (ud.capacity || 2.5) : (ud.type === "bucket" ? (ud.volume || 10) : (ud.capacity || 2)); }
 function liq(ud) { return ud.type === "bucket" && !ud.cut ? (ud.volumeUsed || 0) : (ud.fill || 0); }
-function setLiq(ud, v) { if (ud.type === "bucket" && !ud.cut) ud.volumeUsed = v; else ud.fill = v; }
+function setLiq(ud, v) {
+    if (ud.type === "bucket" && !ud.cut) ud.volumeUsed = v; else ud.fill = v;
+    // изменение объёма меняет ЦМ — будим предмет
+    var list = R.interactableObjects;
+    for (var i = 0; i < list.length; i++) {
+        if (list[i].userData === ud) { R.wakeItem(list[i]); break; }
+    }
+}
 function kindOf(ud) { return ud.type === "bucket" && !ud.cut ? ud.content : ud.liquidType; }
 function setKind(ud, k) { if (ud.type === "bucket" && !ud.cut) ud.content = k; else ud.liquidType = k; }
 function stored(ud) { if (!ud._stored) ud._stored = []; return ud._stored; }

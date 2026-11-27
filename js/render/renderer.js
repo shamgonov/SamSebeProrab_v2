@@ -28,6 +28,39 @@ window.GameRenderer = {
         0,
         2.0
     ),
+    // --- пул векторов для покадровых методов ---
+    // уровень 0 (наиболее вложенный — findSupport)
+    _puRayO: new THREE.Vector3(),
+    _puRayD: new THREE.Vector3(0, -1, 0),
+    // уровень 1 (blocksMove → findSupport ×2)
+    _puB1: new THREE.Vector3(), _puB2: new THREE.Vector3(),
+    // уровень 2 (updatePlankPhysics)
+    _puPlAxis: new THREE.Vector3(0, 1, 0),
+    _puPlDir: new THREE.Vector3(),
+    _puPlUp: new THREE.Vector3(0, 1, 0),
+    _puPlxA: new THREE.Vector3(),
+    _puPlQ1: new THREE.Quaternion(),
+    _puPlQ2: new THREE.Quaternion(),
+    _puPlM: new THREE.Matrix4(),
+    // carried materials
+    _puCfwd: new THREE.Vector3(),
+    _puCright: new THREE.Vector3(),
+    // getEffectiveUp (не в loop, но тяжёлый)
+    _puGsz: new THREE.Vector3(),
+    _puGup: new THREE.Vector3(0, 1, 0),
+    _puGq: new THREE.Quaternion(),
+    _puGqm: new THREE.Quaternion(),
+    _puGa: new THREE.Vector3(), _puGb: new THREE.Vector3(), _puGc: new THREE.Vector3(),
+    _puGe1: new THREE.Vector3(), _puGe2: new THREE.Vector3(),
+    _puGnrm: new THREE.Vector3(), _puGtmp: new THREE.Vector3(),
+    // getCOM / AABB
+    _puCom: new THREE.Vector3(),
+    _puBox: new THREE.Box3(),
+    _puComOffset: new THREE.Vector3(),
+    // applyTipping
+    _puTipPiv: new THREE.Vector3(),
+    // sleeping
+    _puSleepDQ: new THREE.Quaternion(),
     init: function () {
         var data = window.GameData;
         this.scene = new THREE.Scene();
@@ -303,6 +336,7 @@ window.GameRenderer = {
         var colors = { glue: 0xf5d76e, primer: 0x9fc9e8 };
         liq.material.color.setHex(colors[ud.liquidType] || 0xcccccc);
         liq.material.opacity = Math.min(0.85, 0.25 + 0.3 * (ud.fill / (ud.capacity || 2)));
+        this.wakeItem(tray);
     },
     spillCanister: function (can, ud) {
         var type = ud.type === 'primer_can' ? 'primer' : 'glue';
@@ -391,6 +425,7 @@ window.GameRenderer = {
     attachToolToHand: function (mesh, side) {
         if (!mesh) return;
         mesh.userData.isHeld = true;
+        this.wakeItem(mesh);
         this.heldToolMeshes[side] = mesh;
         this.scene.remove(mesh);
         var idx = this.interactableObjects.indexOf(mesh);
@@ -400,7 +435,7 @@ window.GameRenderer = {
         var mesh = this.heldToolMeshes[side];
         if (!mesh) return null;
         var cam = this.camera;
-        var forward = new THREE.Vector3();
+        var forward = this._puRayO;
         cam.getWorldDirection(forward);
         mesh.position.copy(cam.position).addScaledVector(forward, 0.8);
         var halfW = window.GameData.world.roomWidth / 2 - 0.3;
@@ -412,6 +447,7 @@ window.GameRenderer = {
         if (support.y > 2.5) mesh.position.y = restY;
         else mesh.position.y = support.y + restY;
         mesh.userData.isHeld = false;
+        this.wakeItem(mesh);
         if (mesh.userData.isFlat) mesh.rotation.set(Math.PI / 2, 0, 0);
         else mesh.rotation.set(0, 0, 0);
         if (mesh.userData.velocity) mesh.userData.velocity.set(0, 0, 0);
@@ -429,7 +465,7 @@ window.GameRenderer = {
              if (!this.heldToolMeshes.hasOwnProperty(side)) continue;
              var mesh = this.heldToolMeshes[side];
              if (!mesh) continue;
-             var world = this.handOffsets[side].clone();
+             var world = this._puCfwd.copy(this.handOffsets[side]);
              world.applyQuaternion(cam.quaternion);
              mesh.position.copy(cam.position).add(world);
              var press = stroking ? 0.16 : 0;
@@ -443,6 +479,15 @@ window.GameRenderer = {
         for (var i = 0; i < this.interactableObjects.length; i++) {
             var tool = this.interactableObjects[i];
             if (!tool.userData) continue;
+            var ud = tool.userData;
+            // --- sleeping ---
+            if (!ud._sleep) ud._sleep = { still: 0, asleep: false };
+            if (ud._sleep.asleep) {
+                // спящий: пропускаем физику, но проверяем, не улетел ли за комнату
+                if (tool.position.y < 0.01) { tool.position.y = 0.01; ud._sleep.asleep = false; ud._sleep.still = 0; }
+                continue;
+            }
+            // --- end sleeping ---
             // Крышка — отдельная физика
             if (tool.userData.isCap) {
                 var vel = tool.userData.velocity;
@@ -464,6 +509,7 @@ window.GameRenderer = {
             if (tool.userData.isHeld || tool.userData.isCarried) continue;
             if (tool.userData.type === 'wallpaper_roll' || tool.userData.type === 'wallpaper_piece') {
                 this.updatePlankPhysics(tool, delta);
+                this._updateSleep(tool, ud);
                 continue;
             }
             var vel = tool.userData.velocity;
@@ -505,13 +551,42 @@ window.GameRenderer = {
             if (tool.position.z > halfD) { tool.position.z = halfD; vel.z = -Math.abs(vel.z) * 0.3; }
             if (onGround && Math.abs(vel.x) < 0.01 && Math.abs(vel.z) < 0.01) vel.set(0, 0, 0);
             if (tool.position.y > 2.8) { tool.position.y = 2.8; vel.y = -2.0; }
+            this._updateSleep(tool, ud);
         }
+    },
+    _updateSleep: function (tool, ud) {
+        var s = ud._sleep;
+        if (!s) { s = ud._sleep = { still: 0, asleep: false }; }
+        if (s.asleep) return;
+        var p = tool.position, q = tool.quaternion;
+        if (s.px === undefined) { s.px = p.x; s.py = p.y; s.pz = p.z; s.qx = q.x; s.qy = q.y; s.qz = q.z; s.qw = q.w; s.still = 0; return; }
+        var dp = Math.abs(p.x - s.px) + Math.abs(p.y - s.py) + Math.abs(p.z - s.pz);
+        var dq = Math.abs(q.x - s.qx) + Math.abs(q.y - s.qy) + Math.abs(q.z - s.qz) + Math.abs(q.w - s.qw);
+        if (dp < 1e-4 && dq < 1e-4) {
+            s.still++;
+            if (s.still > 30) {
+                s.asleep = true;
+                tool.updateMatrixWorld();
+                ud._aabb = new THREE.Box3().setFromObject(tool);
+            }
+        } else {
+            s.still = 0;
+        }
+        s.px = p.x; s.py = p.y; s.pz = p.z;
+        s.qx = q.x; s.qy = q.y; s.qz = q.z; s.qw = q.w;
+    },
+    wakeItem: function (tool) {
+        if (!tool || !tool.userData) return;
+        var s = tool.userData._sleep;
+        if (s) { s.asleep = false; s.still = 0; }
+        tool.userData._aabb = null;
     },
     kickTool: function (playerVelocity, tool) {
         if (!tool || !tool.userData || tool.userData.isHeld) return;
         var vel = tool.userData.velocity;
         if (!vel) return;
         if (vel.lengthSq() > 1.0) return;
+        this.wakeItem(tool);
         vel.x = playerVelocity.x * 0.5;
         vel.z = playerVelocity.z * 0.5;
         vel.y = 1.5;
@@ -528,8 +603,8 @@ window.GameRenderer = {
         if (!this.wallObjects.length) return false;
         var len = Math.hypot(vel.x, vel.z);
         if (len < 0.001) return false;
-        var dir = new THREE.Vector3(vel.x / len, 0, vel.z / len);
-        var origin = new THREE.Vector3(tool.position.x, tool.position.y + (tool.userData.restY || 0) * 0.5 + 0.05, tool.position.z);
+        var dir = this._puB1.set(vel.x / len, 0, vel.z / len);
+        var origin = this._puB2.set(tool.position.x, tool.position.y + (tool.userData.restY || 0) * 0.5 + 0.05, tool.position.z);
         this.supportRay.set(origin, dir);
         this.supportRay.far = dist;
         var hits = this.supportRay.intersectObjects(this.wallObjects, false);
@@ -555,7 +630,7 @@ window.GameRenderer = {
             var k = Math.min(1, tp.t);
             var cur = k * Math.PI / 2;
             var s = Math.sin(cur);
-            tool.quaternion.setFromAxisAngle(new THREE.Vector3(tp.dir.z, 0, -tp.dir.x), cur);
+            tool.quaternion.setFromAxisAngle(this._puB1.set(tp.dir.z, 0, -tp.dir.x), cur);
             p.x = tp.ox + tp.dir.x * 0.3 * s;
             p.z = tp.oz + tp.dir.z * 0.3 * s;
             p.y = tp.oy + 0.4 - 0.25 * s;
@@ -569,11 +644,11 @@ window.GameRenderer = {
         }
         var sup = this.findSupport(p.x, p.z, p.y + 0.2, tool).y;
         if (sup < p.y - 0.48) {
-            var dir = new THREE.Vector3(1, 0, 0);
+            var dir = this._puB2.set(1, 0, 0);
             if (ud.velocity && (Math.abs(ud.velocity.x) + Math.abs(ud.velocity.z)) > 0.05) {
                 dir.set(ud.velocity.x, 0, ud.velocity.z).normalize();
             }
-            ud.topple = { t: 0, dir: dir, ox: p.x, oy: sup, oz: p.z };
+            ud.topple = { t: 0, dir: dir.clone(), ox: p.x, oy: sup, oz: p.z };
             return;
         }
         tool.rotation.set(0, ud.yaw || 0, 0);
@@ -608,8 +683,8 @@ window.GameRenderer = {
         var L = tool.userData.type === 'wallpaper_roll' ? 0.8 : ((tool.geometry && tool.geometry.parameters && tool.geometry.parameters.height) || 2.7);
         var halfL = L / 2;
         var p = tool.position;
-        var axis3 = new THREE.Vector3(0, 1, 0).applyQuaternion(tool.quaternion);
-        var dir = new THREE.Vector3(axis3.x, 0, axis3.z);
+        var axis3 = this._puPlAxis.set(0, 1, 0).applyQuaternion(tool.quaternion);
+        var dir = this._puPlDir.set(axis3.x, 0, axis3.z);
         if (dir.lengthSq() < 0.04) dir.set(1, 0, 0);
         dir.normalize();
         var e1x = p.x + dir.x * halfL, e1z = p.z + dir.z * halfL, e1y = p.y + axis3.y * halfL;
@@ -662,17 +737,18 @@ window.GameRenderer = {
         var cur = tool.userData.tilt || 0;
         cur += (tiltT - cur) * Math.min(1, 8 * delta);
         tool.userData.tilt = cur;
-        var up = new THREE.Vector3(0, 1, 0);
-        var xA = new THREE.Vector3().crossVectors(dir, up).normalize();
-        var m = new THREE.Matrix4().makeBasis(xA, dir, up);
-        var qBase = new THREE.Quaternion().setFromRotationMatrix(m);
-        var qTilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(dir.z, 0, -dir.x), cur);
+        var up = this._puPlUp.set(0, 1, 0);
+        var xA = this._puPlxA.crossVectors(dir, up).normalize();
+        var m = this._puPlM.makeBasis(xA, dir, up);
+        var qBase = this._puPlQ1.setFromRotationMatrix(m);
+        var qTilt = this._puPlQ2.setFromAxisAngle(this._puPlDir.set(dir.z, 0, -dir.x), cur);
         tool.quaternion.copy(qTilt.multiply(qBase));
     },
     findSupport: function (x, z, startY, self, maxDist) {
         var dist = maxDist || 0.5;
         this.supportRay.far = dist;
-        this.supportRay.set(new THREE.Vector3(x, startY, z), new THREE.Vector3(0, -1, 0));
+        this._puRayO.set(x, startY, z);
+        this.supportRay.set(this._puRayO, this._puRayD);
         this.supportRay.params.Line = { threshold: 0 };
         var hits = this.supportRay.intersectObjects(this.scene.children, true);
         for (var i = 0; i < hits.length; i++) {
@@ -685,9 +761,9 @@ window.GameRenderer = {
             if (ud && (ud.isCarried || ud.isHeld)) continue;
             if (this.isPlane(obj)) continue;
             if (hits[i].point.y > startY) continue;
-            return { y: hits[i].point.y, isFloor: false };
+            return { y: hits[i].point.y, isFloor: false, hitObject: obj };
         }
-        return { y: 0, isFloor: true };
+        return { y: 0, isFloor: true, hitObject: null };
     },
     isSelfOrChild: function (obj, self) {
         if (!self) return false;
@@ -876,10 +952,9 @@ window.GameRenderer = {
             for (var i = 0; i < this.interactableObjects.length; i++) {
                 var obj = this.interactableObjects[i];
                 if (obj.userData && obj.userData.type === handItem && obj.userData.isCarried) {
-                    var forward = new THREE.Vector3();
+                    var forward = this._puCfwd;
                     cam.getWorldDirection(forward);
-                    var right = new THREE.Vector3();
-                    right.crossVectors(forward, cam.up).normalize();
+                    var right = this._puCright.crossVectors(forward, cam.up).normalize();
                     var offset = side === 'right' ? 0.35 : -0.35;
                     obj.position.copy(cam.position).addScaledVector(forward, 0.75).addScaledVector(right, offset);
                     obj.position.y -= 0.4;
@@ -919,6 +994,7 @@ window.GameRenderer = {
             var sup = this.findSupport(px, pz, box.max.y + 0.1, co, 1.0);
             if (box.min.y < sup.y) {
                 co.position.y += sup.y - box.min.y;
+                this.wakeItem(co);
                 var v = co.userData.velocity;
                 if (v && v.y < 0) v.y = 0;
             }
@@ -947,9 +1023,15 @@ window.GameRenderer = {
         for (var i = 0; i < list.length; i++) {
             var o = list[i];
             if (!o || !o.userData || o.userData.isGhost || o.userData.isCarried || o.userData.isHeld || o.userData.type === 'tap_valve' || o.userData.type === 'spill' || o.userData.type === 'surface') continue;
-            o.updateMatrixWorld();
+            var box;
+            if (o.userData._sleep && o.userData._sleep.asleep && o.userData._aabb) {
+                box = o.userData._aabb.clone();
+            } else {
+                o.updateMatrixWorld();
+                box = new THREE.Box3().setFromObject(o);
+            }
             items.push({
-                o: o, box: new THREE.Box3().setFromObject(o),
+                o: o, box: box,
                 movable: !o.userData.isCarried && !o.userData.isHeld && o.userData.type !== 'wallpaper' && o.userData.type !== 'exit' && o.userData.type !== 'sink'
             });
         }
@@ -979,33 +1061,42 @@ window.GameRenderer = {
                         A.box.min.z += ax; A.box.max.z += ax;
                         B.box.min.z += bx; B.box.max.z += bx;
                     }
+                    if (Math.abs(ax) > 1e-4) this.wakeItem(A.o);
+                    if (Math.abs(bx) > 1e-4) this.wakeItem(B.o);
                 }
             }
         }
     },
     getEffectiveUp: function (o) {
+        var ud = o.userData || {};
+        var c = ud._effUp;
+        var q = o.quaternion;
+        if (c && !ud._effUpDirty &&
+            c.qx === q.x && c.qy === q.y && c.qz === q.z && c.qw === q.w) {
+            return c;
+        }
         var best = null, bestVol = 0;
+        var sz = this._puGsz;
         o.traverse(function (n) {
             if (!n.isMesh || !n.geometry || !n.geometry.attributes || !n.geometry.attributes.position) return;
             if (!n.geometry.boundingBox) n.geometry.computeBoundingBox();
-            var sz = new THREE.Vector3();
             n.geometry.boundingBox.getSize(sz);
             var vol = sz.x * sz.y * sz.z;
             if (vol > bestVol) { bestVol = vol; best = n; }
         });
         var out = { up: new THREE.Vector3(0, 1, 0), q: new THREE.Quaternion(), baked: false };
-        var q = o.getWorldQuaternion(new THREE.Quaternion());
-        if (!best) { out.q.copy(q); return out; }
-        var qm = best.getWorldQuaternion(new THREE.Quaternion());
+        var qw = o.getWorldQuaternion(this._puGq);
+        if (!best) { out.q.copy(qw); out.qx = q.x; out.qy = q.y; out.qz = q.z; out.qw = q.w; ud._effUp = out; ud._effUpDirty = false; return out; }
+        var qm = best.getWorldQuaternion(this._puGqm);
         out.q.copy(qm);
         var pos = best.geometry.attributes.position;
         if (!best.geometry.boundingBox) best.geometry.computeBoundingBox();
         var maxY = best.geometry.boundingBox.max.y;
         var minY = best.geometry.boundingBox.min.y;
         var eps = (maxY - minY) * 0.02 + 1e-4;
-        var a = new THREE.Vector3(), b = new THREE.Vector3(), c3 = new THREE.Vector3();
-        var e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
-        var nrm = new THREE.Vector3(), tmp = new THREE.Vector3();
+        var a = this._puGa, b = this._puGb, c3 = this._puGc;
+        var e1 = this._puGe1, e2 = this._puGe2;
+        var nrm = this._puGnrm.set(0, 0, 0), tmp = this._puGtmp;
         var cnt = 0, t, i0, i1, i2;
         if (best.geometry.index) {
             var idx = best.geometry.index;
@@ -1033,6 +1124,8 @@ window.GameRenderer = {
         } else {
             out.up.set(0, 1, 0).applyQuaternion(qm);
         }
+        out.qx = q.x; out.qy = q.y; out.qz = q.z; out.qw = q.w;
+        ud._effUp = out; ud._effUpDirty = false;
         return out;
     },
     MASS_TABLE: {
@@ -1044,17 +1137,22 @@ window.GameRenderer = {
         return (t && this.MASS_TABLE[t]) || 2.0;
     },
     getCOM: function (o) {
-        var box = new THREE.Box3().setFromObject(o);
-        var c = box.getCenter(new THREE.Vector3());
-        if (o.userData && o.userData.comOffset) c.add(o.userData.comOffset.clone().applyQuaternion(o.quaternion));
+        var box = this._puBox.setFromObject(o);
+        var c = box.getCenter(this._puCom);
+        if (o.userData && o.userData.comOffset) {
+            this._puComOffset = this._puComOffset || new THREE.Vector3();
+            this._puComOffset.copy(o.userData.comOffset).applyQuaternion(o.quaternion);
+            c.add(this._puComOffset);
+        }
         return c;
     },
     getFootPoints: function (o, supportY) {
         var body = null, bestVol = 0;
+        var sz = this._puGsz;
         o.traverse(function (n) {
             if (!n.isMesh || !n.geometry || !n.geometry.attributes || !n.geometry.attributes.position) return;
             if (!n.geometry.boundingBox) n.geometry.computeBoundingBox();
-            var sz = new THREE.Vector3(); n.geometry.boundingBox.getSize(sz);
+            n.geometry.boundingBox.getSize(sz);
             var vol = sz.x * sz.y * sz.z;
             if (vol > bestVol) { bestVol = vol; body = n; }
         });
@@ -1065,7 +1163,7 @@ window.GameRenderer = {
         var total = idx ? idx.count : pos.count;
         var step = total > 4000 ? Math.ceil(total / 4000) : 1;
         var mw = body.matrixWorld;
-        var a = new THREE.Vector3();
+        var a = this._puGa;
         var minY = Infinity, lowX = 0, lowZ = 0, k;
         for (k = 0; k < total; k += step) {
             a.fromBufferAttribute(pos, idx ? idx.getX(k) : k).applyMatrix4(mw);
@@ -1147,6 +1245,7 @@ window.GameRenderer = {
         for (var i = 0; i < list.length; i++) {
             var o = list[i];
             if (!o || !o.userData) continue;
+            if (o.userData._sleep && o.userData._sleep.asleep) continue;
             var tip = o.userData._tip;
             if (tip) {
                 if (o.userData.isGhost || o.userData.isCarried || o.userData.isHeld) { o.userData._tip = null; continue; }
@@ -1218,25 +1317,25 @@ window.GameRenderer = {
             var np = this.nearestHullPoint(cm.x, cm.z, hull);
             var dx = cm.x - np.x, dz = cm.z - np.z;
             var dl = Math.sqrt(dx * dx + dz * dz);
+            var effUp = this.getEffectiveUp(o).up;
             if (dl < 0.02) {
-                var u = this.getEffectiveUp(o).up;
-                dx = u.x; dz = u.z;
+                dx = effUp.x; dz = effUp.z;
                 dl = Math.sqrt(dx * dx + dz * dz);
             }
             if (dl < 1e-4) { dx = 1; dz = 0; dl = 1; }
             dx /= dl; dz /= dl;
             var leanWall = (dx > 0.3 && box.max.x > halfW - 0.02) || (dx < -0.3 && box.min.x < -halfW + 0.02) || (dz > 0.3 && box.max.z > halfD - 0.02) || (dz < -0.3 && box.min.z < -halfD + 0.02);
             if (leanWall) continue;
-            var up = this.getEffectiveUp(o).up;
+            var up = effUp;
             var w = this.getMass(o);
             var uA = up.x * dx + up.z * dz;
             var uV = up.y;
             var phi = Math.atan2(uV, uA);
             if (phi < 0.05 || phi > Math.PI - 0.05) continue;
-            var axis = new THREE.Vector3(dz, 0, -dx);
-            var qd = new THREE.Quaternion().setFromAxisAngle(axis, phi);
+            var axis = this._puB1.set(dz, 0, -dx);
+            var qd = this._puB2.setFromAxisAngle(axis, phi);
             var q1 = o.quaternion.clone().premultiply(qd);
-            var piv = new THREE.Vector3(np.x, np.y !== undefined ? np.y : supportY, np.z);
+            var piv = this._puTipPiv.set(np.x, np.y !== undefined ? np.y : supportY, np.z);
             var rel0 = o.position.clone().sub(piv);
             var p1 = piv.clone().add(rel0.clone().applyQuaternion(qd));
             o.userData._tip = { q0: o.quaternion.clone(), q1: q1, p0: o.position.clone(), p1: p1, t0: now, dur: 450 + Math.min(500, w * 25) };
