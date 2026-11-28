@@ -57,6 +57,16 @@ window.GameRenderer = {
     _puCom: new THREE.Vector3(),
     _puBox: new THREE.Box3(),
     _puComOffset: new THREE.Vector3(),
+    // solver / критерий опоры
+    _puSbSelf: new THREE.Box3(),
+    _puSbOther: new THREE.Box3(),
+    _puBoxGrav: new THREE.Box3(),
+    _puBoxClamp: new THREE.Box3(),
+    _puBoxMove: new THREE.Box3(),
+    _puLift: new THREE.Vector3(),
+    // separateItems пул Box3 (0 аллокаций в покое)
+    _puSepBoxes: [],
+    _puSepN: 0,
     // applyTipping
     _puTipPiv: new THREE.Vector3(),
     // sleeping
@@ -236,6 +246,8 @@ window.GameRenderer = {
         bag.position.z = Math.max(-halfD, Math.min(halfD, bag.position.z));
         bag.userData.isCarried = false;
         bag.rotation.set(0, 0, 0);
+        // 2.5: пробуждение при постановке мешка
+        this.wakeItem(bag);
         if (this.interactableObjects.indexOf(bag) === -1) this.interactableObjects.push(bag);
         window.GameData.trashBagPosition = { x: bag.position.x, y: bag.position.y, z: bag.position.z };
         this.showHeldItem(null);
@@ -442,15 +454,17 @@ window.GameRenderer = {
         var halfD = window.GameData.world.roomDepth / 2 - 0.3;
         mesh.position.x = Math.max(-halfW, Math.min(halfW, mesh.position.x));
         mesh.position.z = Math.max(-halfD, Math.min(halfD, mesh.position.z));
-        var restY = mesh.userData.restY || 0;
-        var support = this.findSupport(mesh.position.x, mesh.position.z, cam.position.y + 0.5, mesh, 2.0);
-        if (support.y > 2.5) mesh.position.y = restY;
-        else mesh.position.y = support.y + restY;
         mesh.userData.isHeld = false;
         this.wakeItem(mesh);
         if (mesh.userData.isFlat) mesh.rotation.set(Math.PI / 2, 0, 0);
         else mesh.rotation.set(0, 0, 0);
         if (mesh.userData.velocity) mesh.userData.velocity.set(0, 0, 0);
+        // 2.1: предмет пришёл из руки — опора не выше камеры; посадка по фактическому низу AABB
+        var support = this.findSupport(mesh.position.x, mesh.position.z, cam.position.y + 0.5, mesh, 2.0, cam.position.y);
+        var mb = this._puBoxMove.setFromObject(mesh);
+        var baseY = mesh.position.y - mb.min.y;
+        if (support.y > 2.5) mesh.position.y = baseY;
+        else mesh.position.y = support.y + baseY;
         this.scene.add(mesh);
         if (this.interactableObjects.indexOf(mesh) === -1) this.interactableObjects.push(mesh);
         this.heldToolMeshes[side] = null;
@@ -483,8 +497,11 @@ window.GameRenderer = {
             // --- sleeping ---
             if (!ud._sleep) ud._sleep = { still: 0, asleep: false };
             if (ud._sleep.asleep) {
-                // спящий: пропускаем физику, но проверяем, не улетел ли за комнату
-                if (tool.position.y < 0.01) { tool.position.y = 0.01; ud._sleep.asleep = false; ud._sleep.still = 0; }
+                // 2.3: спящий пропускаем физику; будим только при реальном провале низа AABB под пол
+                if (ud._aabb && ud._aabb.min.y < -1e-3) {
+                    tool.position.y -= ud._aabb.min.y;
+                    ud._sleep.asleep = false; ud._sleep.still = 0; ud._aabb = null;
+                }
                 continue;
             }
             // --- end sleeping ---
@@ -505,7 +522,11 @@ window.GameRenderer = {
                 }
                 continue;
             }
-            if (!this.isPhysicalType(tool.userData.type)) continue;
+            if (!this.isPhysicalType(tool.userData.type)) {
+                // 2.2: опорные предметы тоже должны засыпать и кэшировать AABB
+                if (ud.type === 'testCube' || ud.type === 'trashBag') this._updateSleep(tool, ud);
+                continue;
+            }
             if (tool.userData.isHeld || tool.userData.isCarried) continue;
             if (tool.userData.type === 'wallpaper_roll' || tool.userData.type === 'wallpaper_piece') {
                 this.updatePlankPhysics(tool, delta);
@@ -515,8 +536,12 @@ window.GameRenderer = {
             var vel = tool.userData.velocity;
             if (!vel) vel = tool.userData.velocity = new THREE.Vector3(0, 0, 0);
             var restY = tool.userData.restY || 0;
-            var support = this.findSupport(tool.position.x, tool.position.z, tool.position.y + 0.1, tool);
-            if (tool.position.y > support.y + restY) vel.y -= 9.8 * delta;
+            // 2.1: опора не выше низа предмета
+            var gbox = this._puBoxGrav.setFromObject(tool);
+            // 2.3: высота центра над низом AABB — согласовано с solver'ом (restY может расходиться с геометрией)
+            var baseY = tool.position.y - gbox.min.y;
+            var support = this.findSupport(tool.position.x, tool.position.z, tool.position.y + 0.1, tool, undefined, gbox.min.y + 0.02);
+            if (tool.position.y > support.y + baseY + 1e-4) vel.y -= 9.8 * delta;
             vel.multiplyScalar(0.95);
             var nextX = tool.position.x + vel.x * delta;
             var nextY = tool.position.y + vel.y * delta;
@@ -529,19 +554,20 @@ window.GameRenderer = {
                 vel.x = 0; vel.z = 0;
             }
             tool.position.y = nextY;
-            support = this.findSupport(tool.position.x, tool.position.z, tool.position.y + 0.1, tool);
-            var onGround = tool.position.y <= support.y + restY + 0.001;
+            gbox = this._puBoxGrav.setFromObject(tool);
+            baseY = tool.position.y - gbox.min.y;
+            support = this.findSupport(tool.position.x, tool.position.z, tool.position.y + 0.1, tool, undefined, gbox.min.y + 0.02);
+            var onGround = tool.position.y <= support.y + baseY + 0.001;
             var damping = onGround ? 6.0 : 0.4;
             var k = Math.max(0, 1 - damping * delta);
             vel.x *= k; vel.z *= k;
             if (onGround && !support.isFloor) { vel.x *= 0.8; vel.z *= 0.8; }
             if (!onGround && tool.userData.type === 'tool') tool.rotation.z += 3 * delta;
-            if (tool.position.y <= support.y + restY) {
-                tool.position.y = support.y + restY;
+            if (tool.position.y <= support.y + baseY) {
+                tool.position.y = support.y + baseY;
                 if (vel.y < 0) vel.y = 0;
             }
-            /* floor-clamp */ if (tool.position.y < restY) { tool.position.y = restY; if (vel.y < 0) vel.y = 0; }
-            /* hard-clamp */ if (tool.position.y < 0.01) { tool.position.y = 0.01; if (vel && vel.y < 0) vel.y = 0; }
+            /* floor-clamp: низ AABB не ниже пола */ if (tool.position.y < baseY) { tool.position.y = baseY; if (vel.y < 0) vel.y = 0; }
             var mWall = Math.max(0.25, this.getGeom(tool.userData.type).radius + 0.05);
             var halfW = window.GameData.world.roomWidth / 2 - mWall;
             var halfD = window.GameData.world.roomDepth / 2 - mWall;
@@ -550,7 +576,13 @@ window.GameRenderer = {
             if (tool.position.z < -halfD) { tool.position.z = -halfD; vel.z = Math.abs(vel.z) * 0.3; }
             if (tool.position.z > halfD) { tool.position.z = halfD; vel.z = -Math.abs(vel.z) * 0.3; }
             if (onGround && Math.abs(vel.x) < 0.01 && Math.abs(vel.z) < 0.01) vel.set(0, 0, 0);
-            if (tool.position.y > 2.8) { tool.position.y = 2.8; vel.y = -2.0; }
+            // 2.1: ограничение потолком вместо жёсткого 2.8
+            var ceil = (window.GameData.world.roomHeight || 3) - 0.02;
+            var gbox2 = this._puBoxGrav.setFromObject(tool);
+            if (gbox2.max.y > ceil) {
+                tool.position.y -= (gbox2.max.y - ceil);
+                if (vel.y > 0) vel.y = 0;
+            }
             this._updateSleep(tool, ud);
         }
     },
@@ -567,7 +599,10 @@ window.GameRenderer = {
             if (s.still > 30) {
                 s.asleep = true;
                 tool.updateMatrixWorld();
-                ud._aabb = new THREE.Box3().setFromObject(tool);
+                // 2.6: переиспользуем пул, затем копируем значения в собственный Box3 предмета
+                var sb = this._puBox.setFromObject(tool);
+                ud._aabb = ud._aabb || new THREE.Box3();
+                ud._aabb.copy(sb);
             }
         } else {
             s.still = 0;
@@ -611,13 +646,15 @@ window.GameRenderer = {
         return hits.length > 0;
     },
     blocksMove: function (tool, x, z) {
-        var restY = tool.userData.restY || 0;
-        var supportHere = this.findSupport(tool.position.x, tool.position.z, tool.position.y + 0.1, tool);
-        var supportNext = this.findSupport(x, z, tool.position.y + 0.1, tool);
+        // 2.1: опора не выше текущего низа предмета (по AABB, не по restY)
+        var mb = this._puBoxMove.setFromObject(tool);
+        var maxY = mb.min.y + 0.02;
+        var supportHere = this.findSupport(tool.position.x, tool.position.z, tool.position.y + 0.1, tool, undefined, maxY);
+        var supportNext = this.findSupport(x, z, tool.position.y + 0.1, tool, undefined, maxY);
         if (supportHere.isFloor === false && supportNext.isFloor) return false;
         var step = supportNext.y - supportHere.y;
         if (step > 0.25) return true;
-        var midY = tool.position.y + restY + 0.05;
+        var midY = mb.max.y + 0.05;
         if (!supportNext.isFloor && supportNext.y > midY) return true;
         return false;
     },
@@ -744,26 +781,52 @@ window.GameRenderer = {
         var qTilt = this._puPlQ2.setFromAxisAngle(this._puPlDir.set(dir.z, 0, -dir.x), cur);
         tool.quaternion.copy(qTilt.multiply(qBase));
     },
-    findSupport: function (x, z, startY, self, maxDist) {
+    findSupport: function (x, z, startY, self, maxDist, maxY) {
         var dist = maxDist || 0.5;
         this.supportRay.far = dist;
         this._puRayO.set(x, startY, z);
         this.supportRay.set(this._puRayO, this._puRayD);
         this.supportRay.params.Line = { threshold: 0 };
         var hits = this.supportRay.intersectObjects(this.scene.children, true);
+        var selfBox = null;
         for (var i = 0; i < hits.length; i++) {
             var obj = hits[i].object;
             if (this.isSelfOrChild(obj, self)) continue;
             var ud = obj.userData;
-            if (ud && (ud.isGhost || ud.isDebris || ud.isWetLayer || ud.isFX || ud.type === 'exit' || ud.tmLine)) continue;
+            if (ud && (ud.isGhost || ud.isDebris || ud.isWetLayer || ud.isFX || ud.type === 'exit' || ud.type === 'spill' || ud.tmLine)) continue;
              if (obj.isPoints) continue;
             if (obj.isLine) continue;
             if (ud && (ud.isCarried || ud.isHeld)) continue;
             if (this.isPlane(obj)) continue;
             if (hits[i].point.y > startY) continue;
+            // 2.1: критерий опоры — поверхность не выше заданной границы (низа предмета)
+            if (maxY !== undefined && maxY !== null && hits[i].point.y > maxY) continue;
+            // 2.1: проникновение AABB кандидата в AABB self — не опора, а пересечение
+            if (self) {
+                var owner = this.ownerItem(obj);
+                if (owner && owner !== self) {
+                    var su = self.userData;
+                    if (!selfBox) selfBox = (su && su._sleep && su._sleep.asleep && su._aabb) ? su._aabb : this._puSbSelf.setFromObject(self);
+                    var ou = owner.userData;
+                    var other = (ou && ou._sleep && ou._sleep.asleep && ou._aabb) ? ou._aabb : this._puSbOther.setFromObject(owner);
+                    if (other.max.x > selfBox.min.x + 0.005 && other.min.x < selfBox.max.x - 0.005 &&
+                        other.max.z > selfBox.min.z + 0.005 && other.min.z < selfBox.max.z - 0.005 &&
+                        other.max.y > selfBox.min.y + 0.005 && other.min.y < selfBox.max.y - 0.005) {
+                        continue;
+                    }
+                }
+            }
             return { y: hits[i].point.y, isFloor: false, hitObject: obj };
         }
         return { y: 0, isFloor: true, hitObject: null };
+    },
+    ownerItem: function (obj) {
+        var n = obj;
+        while (n) {
+            if (n.userData && n.userData.interactive) return n;
+            n = n.parent;
+        }
+        return null;
     },
     isSelfOrChild: function (obj, self) {
         if (!self) return false;
@@ -962,14 +1025,15 @@ window.GameRenderer = {
             }
         }.bind(this));
     },
-    physicalTypes: ['tool', 'bucket', 'wallpaper_roll', 'glue_can', 'primer_can', 'wallpaper_piece', 'tray'],
+    physicalTypes: ['tool', 'bucket', 'wallpaper_roll', 'glue_can', 'primer_can', 'wallpaper_piece', 'tray', 'knife', 'tape_measure'],
     stackableTypes: ['testCube', 'trashBag', 'wallpaper_roll', 'glue_can', 'primer_can'],
     geoms: {
         tool: { radius: 0.26, topY: 0.3 }, bucket: { radius: 0.18, topY: 0.3 },
         wallpaper_roll: { radius: 0.45, topY: 0.3 }, glue_can: { radius: 0.27, topY: 0.3 },
         primer_can: { radius: 0.27, topY: 0.3 }, tray: { radius: 0.3, topY: 0.12 },
         wallpaper_piece: { radius: 0.15, topY: 0.03 }, trashBag: { radius: 0.3, topY: 0.7 },
-        testCube: { radius: 0.44, topY: 0.5 }
+        testCube: { radius: 0.44, topY: 0.5 },
+        knife: { radius: 0.12, topY: 0.05 }, tape_measure: { radius: 0.08, topY: 0.1 }
     },
     furnitureColliders: [],
     ghost: { active: false, side: null, mesh: null, angle: 0, valid: false, pos: null },
@@ -982,19 +1046,26 @@ window.GameRenderer = {
             if (!co || !co.userData || co.userData.isGhost) continue;
             var st = co.userData.type;
             if (st === 'wallpaper' || st === 'exit' || st === 'sink' || st === 'tap_valve' || st === 'spill' || st === 'surface') continue;
-            co.updateMatrixWorld();
-            var box = new THREE.Box3().setFromObject(co);
+            if (co.userData.isCarried || co.userData.isHeld) continue;
+            var box = this._puBoxClamp.setFromObject(co);
             var px = co.position.x, pz = co.position.z;
             var minX = -halfW + (px - box.min.x), maxX = halfW - (box.max.x - px);
             var minZ = -halfD + (pz - box.min.z), maxZ = halfD - (box.max.z - pz);
             if (minX > maxX) { minX = maxX = (minX + maxX) / 2; }
             if (minZ > maxZ) { minZ = maxZ = (minZ + maxZ) / 2; }
-            co.position.x = Math.max(minX, Math.min(maxX, co.position.x));
-            co.position.z = Math.max(minZ, Math.min(maxZ, co.position.z));
-            var sup = this.findSupport(px, pz, box.max.y + 0.1, co, 1.0);
-            if (box.min.y < sup.y) {
-                co.position.y += sup.y - box.min.y;
-                this.wakeItem(co);
+            var nx = Math.max(minX, Math.min(maxX, px));
+            var nz = Math.max(minZ, Math.min(maxZ, pz));
+            if (nx !== px || nz !== pz) {
+                co.position.x = nx; co.position.z = nz;
+                box = this._puBoxClamp.setFromObject(co);
+                px = nx; pz = nz;
+            }
+            // 2.1: опора не выше низа предмета
+            var sup = this.findSupport(px, pz, box.max.y + 0.1, co, 1.0, box.min.y + 0.02);
+            if (box.min.y < sup.y - 1e-4) {
+                var lift = sup.y - box.min.y;
+                co.position.y += lift;
+                if (lift > 0.002) this.wakeItem(co);
                 var v = co.userData.velocity;
                 if (v && v.y < 0) v.y = 0;
             }
@@ -1017,54 +1088,108 @@ window.GameRenderer = {
             obj.userData._watchT = performance.now();
         }
     },
+    // 2.3: solver по трём осям с массами и осью минимума
+    STATIC_TYPES: { wallpaper: 1, exit: 1, sink: 1, surface: 1, tap_valve: 1, spill: 1 },
     separateItems: function () {
         var list = this.interactableObjects;
         var items = [];
-        for (var i = 0; i < list.length; i++) {
-            var o = list[i];
-            if (!o || !o.userData || o.userData.isGhost || o.userData.isCarried || o.userData.isHeld || o.userData.type === 'tap_valve' || o.userData.type === 'spill' || o.userData.type === 'surface') continue;
+        var i, o, ud;
+        this._puSepN = 0;
+        for (i = 0; i < list.length; i++) {
+            o = list[i];
+            if (!o || !o.userData) continue;
+            ud = o.userData;
+            if (ud.isGhost || ud.isCarried || ud.isHeld) continue;
+            if (ud.type === 'tap_valve' || ud.type === 'spill' || ud.type === 'surface') continue;
             var box;
-            if (o.userData._sleep && o.userData._sleep.asleep && o.userData._aabb) {
-                box = o.userData._aabb.clone();
+            var asleep = !!(ud._sleep && ud._sleep.asleep && ud._aabb);
+            if (asleep) {
+                // кэш спящего: ссылка без клонирования (0 аллокаций в покое)
+                box = ud._aabb;
             } else {
+                // 2.6: пул Box3 — 0 аллокаций на кадр
+                var pool = this._puSepBoxes;
+                if (this._puSepN >= pool.length) pool.push(new THREE.Box3());
+                box = pool[this._puSepN++];
                 o.updateMatrixWorld();
-                box = new THREE.Box3().setFromObject(o);
+                box.setFromObject(o);
             }
             items.push({
-                o: o, box: box,
-                movable: !o.userData.isCarried && !o.userData.isHeld && o.userData.type !== 'wallpaper' && o.userData.type !== 'exit' && o.userData.type !== 'sink'
+                o: o, box: box, asleep: asleep,
+                mass: this.STATIC_TYPES[ud.type] ? Infinity : this.getMass(o),
+                movable: !ud.isCarried && !ud.isHeld && !this.STATIC_TYPES[ud.type]
             });
         }
-        for (var pass = 0; pass < 2; pass++) {
-            for (var a = 0; a < items.length; a++) {
-                for (var b = a + 1; b < items.length; b++) {
-                    var A = items[a], B = items[b];
-                    if (A.box.max.y <= B.box.min.y + 0.02) continue;
-                    if (B.box.max.y <= A.box.min.y + 0.02) continue;
-                    var ox = Math.min(A.box.max.x, B.box.max.x) - Math.max(A.box.min.x, B.box.min.x);
-                    var oz = Math.min(A.box.max.z, B.box.max.z) - Math.max(A.box.min.z, B.box.min.z);
-                    if (ox <= 0 || oz <= 0) continue;
+        var n = items.length;
+        if (n < 2) return;
+        for (var pass = 0; pass < 6; pass++) {
+            var totalPen = 0;
+            for (var a = 0; a < n; a++) {
+                var A = items[a];
+                for (var b = a + 1; b < n; b++) {
+                    var B = items[b];
                     if (!A.movable && !B.movable) continue;
-                    var shareA = A.movable ? (B.movable ? 0.5 : 1) : 0;
-                    var shareB = B.movable ? (A.movable ? 0.5 : 1) : 0;
-                    var sx = (B.o.position.x >= A.o.position.x) ? 1 : -1;
-                    var sz = (B.o.position.z >= A.o.position.z) ? 1 : -1;
-                    var ax, bx;
-                    if (ox < oz) {
-                        ax = -sx * ox * shareA; bx = sx * ox * shareB;
-                        A.o.position.x += ax; B.o.position.x += bx;
-                        A.box.min.x += ax; A.box.max.x += ax;
-                        B.box.min.x += bx; B.box.max.x += bx;
-                    } else {
-                        ax = -sz * oz * shareA; bx = sz * oz * shareB;
-                        A.o.position.z += ax; B.o.position.z += bx;
-                        A.box.min.z += ax; A.box.max.z += ax;
-                        B.box.min.z += bx; B.box.max.z += bx;
+                    var ox = Math.min(A.box.max.x, B.box.max.x) - Math.max(A.box.min.x, B.box.min.x);
+                    if (ox <= 1e-4) continue;
+                    var oy = Math.min(A.box.max.y, B.box.max.y) - Math.max(A.box.min.y, B.box.min.y);
+                    if (oy <= 1e-4) continue;
+                    var oz = Math.min(A.box.max.z, B.box.max.z) - Math.max(A.box.min.z, B.box.min.z);
+                    if (oz <= 1e-4) continue;
+                    totalPen += ox + oy + oz;
+                    // доли по массе: лёгкий двигается больше, статика (Infinity) — не двигается
+                    var sA, sB;
+                    var mA = A.mass, mB = B.mass;
+                    if (mA === Infinity && mB === Infinity) { sA = 0; sB = 0; }
+                    else if (mA === Infinity) { sA = 0; sB = 1; }
+                    else if (mB === Infinity) { sA = 1; sB = 0; }
+                    else { var ms = mA + mB; sA = mB / ms; sB = mA / ms; }
+                    if (!A.movable) sA = 0;
+                    if (!B.movable) sB = 0;
+                    if (sA === 0 && sB === 0) continue;
+                    var ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
+                    var useY = (oy <= ox && oy <= oz);
+                    if (useY) {
+                        var aTop = (A.box.min.y + A.box.max.y) >= (B.box.min.y + B.box.max.y);
+                        var top = aTop ? A : B, bot = aTop ? B : A;
+                        // Тяжёлый (или равный по массе) на лёгком не висит: если нижний на полу — разводим по XZ
+                        if (bot.box.min.y <= 0.02 && top.mass >= bot.mass) useY = false;
                     }
-                    if (Math.abs(ax) > 1e-4) this.wakeItem(A.o);
-                    if (Math.abs(bx) > 1e-4) this.wakeItem(B.o);
+                    if (useY) {
+                        // ось минимума Y: верхний садится на нижний, вниз не проваливаемся
+                        var aTop2 = (A.box.min.y + A.box.max.y) >= (B.box.min.y + B.box.max.y);
+                        var top2 = aTop2 ? A : B, bot2 = aTop2 ? B : A;
+                        var sTop = aTop2 ? sA : sB, sBot = aTop2 ? sB : sA;
+                        if (bot2.box.min.y <= 0.02) {
+                            // нижний на полу — верхний берёт всё проникновение
+                            if (aTop2) ay = oy; else by = oy;
+                        } else {
+                            var topMove = oy * sTop, botMove = oy * sBot;
+                            if (aTop2) { ay = topMove; by = -botMove; } else { by = topMove; ay = -botMove; }
+                        }
+                    } else if (ox <= oz) {
+                        var sx = (B.o.position.x >= A.o.position.x) ? 1 : -1;
+                        ax = -sx * ox * sA; bx = sx * ox * sB;
+                    } else {
+                        var sz = (B.o.position.z >= A.o.position.z) ? 1 : -1;
+                        az = -sz * oz * sA; bz = sz * oz * sB;
+                    }
+                    if (ax || ay || az) {
+                        A.o.position.x += ax; A.o.position.y += ay; A.o.position.z += az;
+                        A.box.min.x += ax; A.box.max.x += ax;
+                        A.box.min.y += ay; A.box.max.y += ay;
+                        A.box.min.z += az; A.box.max.z += az;
+                    }
+                    if (bx || by || bz) {
+                        B.o.position.x += bx; B.o.position.y += by; B.o.position.z += bz;
+                        B.box.min.x += bx; B.box.max.x += bx;
+                        B.box.min.y += by; B.box.max.y += by;
+                        B.box.min.z += bz; B.box.max.z += bz;
+                    }
+                    if (Math.abs(ax) + Math.abs(ay) + Math.abs(az) > 1e-4) this.wakeItem(A.o);
+                    if (Math.abs(bx) + Math.abs(by) + Math.abs(bz) > 1e-4) this.wakeItem(B.o);
                 }
             }
+            if (totalPen < 1e-3) break;
         }
     },
     getEffectiveUp: function (o) {
@@ -1414,7 +1539,6 @@ window.GameRenderer = {
     },
     resolveFurnitureXZ: function () {
         this.updateDynamicColliders();
-        this.clampAllItems();
         var list = this.interactableObjects;
         for (var i = 0; i < list.length; i++) {
             var o = list[i];
@@ -1607,6 +1731,8 @@ window.GameRenderer = {
     },
     toggleRestPose: function (obj) {
         if (!obj || !obj.userData) return;
+        // 2.5: пробуждение при смене позы
+        this.wakeItem(obj);
         var ud = obj.userData;
         if (ud.type === 'wallpaper_roll') {
             ud._watchQ = null; ud._watchT = performance.now();
@@ -2316,6 +2442,8 @@ window.GameRenderer = {
     pos.z = Math.max(-halfD, Math.min(halfD, pos.z));
     mesh.position.copy(pos);
     mesh.userData.isHeld = false;
+    // 2.5: пробуждение при постановке
+    this.wakeItem(mesh);
     if (mesh.userData.isFlat) mesh.rotation.set(Math.PI / 2, 0, 0);
     else mesh.rotation.set(0, 0, 0);
     if (mesh.userData.velocity) mesh.userData.velocity.set(0, 0, 0);

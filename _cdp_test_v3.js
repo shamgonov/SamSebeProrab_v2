@@ -1,7 +1,15 @@
-/* CDP-тест v3: производительность, высыхание, цвет валика, руки/камера. */
+﻿/* CDP-тест v3: производительность, высыхание, цвет валика, руки/камера. */
 const fs = require('fs');
 
-const WS = 'ws://127.0.0.1:9222/devtools/page/7C210DC112E727DAD8F881A1A8B58C3D';
+function resolveWs() {
+    const cp = require('child_process');
+    const raw = cp.execSync('curl -s -m 5 http://127.0.0.1:9222/json', { encoding: 'utf8' });
+    const j = JSON.parse(raw);
+    const p = j.find(x => x.type === 'page' && x.url.includes('index.html'));
+    if (!p) throw new Error('page not found');
+    return p.webSocketDebuggerUrl;
+}
+const WS = resolveWs();
 const ws = new WebSocket(WS);
 let id = 0;
 const pending = new Map();

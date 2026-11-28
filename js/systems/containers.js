@@ -26,10 +26,12 @@ function anySource() {
     var t = held("tray"); if (t && (t.mesh.userData.fill || 0) > 0.01) return t;
     return null;
 }
-function isLying(o) { var up = new THREE.Vector3(0, 1, 0).applyQuaternion(o.quaternion); return Math.abs(up.y) < 0.6; }
+// Пул: 495 vec3/100 кадров из isLying + neckWorld + Box3
+var _cUp = new THREE.Vector3(0, 1, 0), _cNeck = new THREE.Vector3(), _cBox = new THREE.Box3(), _cDown = new THREE.Vector3(0, -1, 0);
+function isLying(o) { var up = _cUp.set(0, 1, 0).applyQuaternion(o.quaternion); return Math.abs(up.y) < 0.6; }
 function neckWorld(o, ud) {
     var p = NECK[ud.type] || [0, 0.2, 0];
-    return o.localToWorld(new THREE.Vector3(p[0], p[1], p[2]));
+    return o.localToWorld(_cNeck.set(p[0], p[1], p[2]));
 }
 window.Hooks.onFrame(function (dt) {
     var list = R.interactableObjects;
@@ -45,7 +47,7 @@ window.Hooks.onFrame(function (dt) {
         var lying = isLying(o);
         if (!open || !lying) continue;
         o.updateMatrixWorld(true);
-        var bb = new THREE.Box3().setFromObject(o);
+        var bb = _cBox.setFromObject(o);
         var capacity = isCan ? (ud.capacity || 5) : (ud.volume || 10);
         var surf = bb.min.y + (vol / capacity) * (bb.max.y - bb.min.y);
         var nk = neckWorld(o, ud);
@@ -56,7 +58,7 @@ window.Hooks.onFrame(function (dt) {
         else { ud.volumeUsed -= out; if (ud.volumeUsed <= 0.001) { ud.volumeUsed = 0; ud.content = null; } }
         var k = isCan ? (ud.content || (ud.type === "glue_can" ? "glue" : "primer")) : (ud.content || "water");
         R.growSpill(nk.x, nk.z, k, out);
-        if (Math.random() < 0.5 && Math.abs(nk.x) < 2.5 && Math.abs(nk.z) < 2.0 && nk.y > 0.02) R.spawnStrokeFX(nk, new THREE.Vector3(0, -1, 0), k === "water" ? "water" : "glue", 2);
+        if (Math.random() < 0.5 && Math.abs(nk.x) < 2.5 && Math.abs(nk.z) < 2.0 && nk.y > 0.02) R.spawnStrokeFX(nk, _cDown, k === "water" ? "water" : "glue", 2);
         if (!ud._pouring) { ud._pouring = true; GL.showHintText((ud.name || "Тара") + " лежит открытой — вытекает"); }
     }
     for (var j = 0; j < list.length; j++) {

@@ -5,10 +5,11 @@ var R = window.GameRenderer, D = window.GameData, GL = window.GameLogic;
 var V = { bob: 0, sx: 0, sy: 0, py: 0, pp: 0, told: false };
 var POS = { right: [0.15, -0.30, -0.52], left: [-0.27, -0.34, -0.60], two: [0, -0.32, -0.58], work: [0.10, -0.15, -0.44] };
 function mass(o) { try { return R.getMass(o) || 2; } catch (e) { return 2; } }
+var _rBox = new THREE.Box3(), _rSize = new THREE.Vector3();
 function radius(o) {
     var ud = o.userData;
     if (ud._vmR && isFinite(ud._vmR) && ud._vmR > 0) return ud._vmR;
-    var b = new THREE.Box3().setFromObject(o), s = new THREE.Vector3(); b.getSize(s);
+    var b = _rBox.setFromObject(o), s = _rSize; b.getSize(s);
     var r = Math.max(0.06, s.length() * 0.5);
     // Битый масштаб (NaN/Infinity) даёт битый Box3 — не кэшируем мусор
     if (!isFinite(r) || r <= 0) return 0.2;
@@ -131,6 +132,8 @@ document.addEventListener("wheel", function (e) {
     obj.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, dir * step));
     if (obj.userData.upright) obj.userData.yaw = (obj.userData.yaw || 0) + dir * step;
     obj.userData._watchQ = obj.quaternion.clone(); obj.userData._watchT = performance.now();
+    // 2.5: пробуждение при повороте колесом
+    if (R.wakeItem) R.wakeItem(obj);
     if (R.clampToRoom) R.clampToRoom(obj);
 }, { capture: true, passive: false });
 

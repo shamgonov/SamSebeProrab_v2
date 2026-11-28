@@ -1747,6 +1747,8 @@ window.GameLogic = {
          }
          R.updateDebris(delta);
          R.applyGravityToTools(delta);
+         R.separateItems();
+         R.clampAllItems();
          R.updateBagVisual();
          R.updateGluedPieces(delta);
          if (R.updateFluids) R.updateFluids(delta);
