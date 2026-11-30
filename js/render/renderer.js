@@ -69,6 +69,10 @@ window.GameRenderer = {
     _puSepN: 0,
     // applyTipping
     _puTipPiv: new THREE.Vector3(),
+    _puTipBox: new THREE.Box3(),
+    _puTipBoxSup: new THREE.Box3(),
+    _puTipA: new THREE.Vector3(),
+    _puTipB: new THREE.Quaternion(),
     // sleeping
     _puSleepDQ: new THREE.Quaternion(),
     init: function () {
@@ -342,6 +346,8 @@ window.GameRenderer = {
     updateTrayVisual: function (tray) {
         if (!tray || !tray.userData) return;
         var ud = tray.userData;
+        // 3.2: объём жидкости меняет ЦМ — пересчитываем независимо от наличия визуала
+        this.updateComOffset(tray);
         var liq = ud._liquidMesh;
         if (!liq) return;
         if (!(ud.fill > 0)) { liq.material.opacity = 0; return; }
@@ -353,6 +359,8 @@ window.GameRenderer = {
     spillCanister: function (can, ud) {
         var type = ud.type === 'primer_can' ? 'primer' : 'glue';
         ud.volume = 0;
+        // 3.2: канистра опустела — ЦМ возвращается в геометрический центр
+        this.updateComOffset(can);
         if (type === 'glue') window.GameData.glueLiters = 0; else window.GameData.primerLiters = 0;
         var colors = { glue: 0xd4a017, primer: 0x9fc9e8 };
         var decal = new THREE.Mesh(new THREE.CircleGeometry(0.35 + Math.random() * 0.15, 20), new THREE.MeshLambertMaterial({ color: colors[type] || 0xcccccc, transparent: true, opacity: 0.7 }));
@@ -772,14 +780,29 @@ window.GameRenderer = {
             vel.x = 0; vel.z = 0;
         }
         var cur = tool.userData.tilt || 0;
-        cur += (tiltT - cur) * Math.min(1, 8 * delta);
+        var dTilt = Math.abs(tiltT - cur);
+        // 4.2: снапшот cur → tiltT при малом расхождении (иначе экспоненциальное сглаживание
+        // никогда не даст dTilt < 1e-6, quaternion пересчитывается каждый кадр, _updateSleep не спит)
+        if (dTilt < 1e-4) {
+            cur = tiltT;
+            // страж ориентации: фиксируем стабильный кватернион, чтобы applyTipping не конфликтовал
+            if (tool.userData._watchQ) { tool.userData._watchQ.copy(tool.quaternion); }
+            else { tool.userData._watchQ = tool.quaternion.clone(); }
+            tool.userData._watchT = performance.now();
+        } else {
+            cur += (tiltT - cur) * Math.min(1, 8 * delta);
+        }
         tool.userData.tilt = cur;
-        var up = this._puPlUp.set(0, 1, 0);
-        var xA = this._puPlxA.crossVectors(dir, up).normalize();
-        var m = this._puPlM.makeBasis(xA, dir, up);
-        var qBase = this._puPlQ1.setFromRotationMatrix(m);
-        var qTilt = this._puPlQ2.setFromAxisAngle(this._puPlDir.set(dir.z, 0, -dir.x), cur);
-        tool.quaternion.copy(qTilt.multiply(qBase));
+        // 4.2: пересчитывать quaternion только при реальном изменении tilt
+        var dTiltNow = Math.abs(tiltT - cur);
+        if (dTiltNow > 1e-6) {
+            var up = this._puPlUp.set(0, 1, 0);
+            var xA = this._puPlxA.crossVectors(dir, up).normalize();
+            var m = this._puPlM.makeBasis(xA, dir, up);
+            var qBase = this._puPlQ1.setFromRotationMatrix(m);
+            var qTilt = this._puPlQ2.setFromAxisAngle(this._puPlDir.set(dir.z, 0, -dir.x), cur);
+            tool.quaternion.copy(qTilt.multiply(qBase));
+        }
     },
     findSupport: function (x, z, startY, self, maxDist, maxY) {
         var dist = maxDist || 0.5;
@@ -1261,12 +1284,40 @@ window.GameRenderer = {
         var t = o.userData && o.userData.type;
         return (t && this.MASS_TABLE[t]) || 2.0;
     },
+    // 3.2: доля заполнения тары 0..1 (ведро: volumeUsed/volume, ванночка: fill/capacity, канистра: volume/capacity)
+    fillRatio: function (ud) {
+        if (!ud) return 0;
+        var cur, cap;
+        if (ud.volumeUsed !== undefined) { cur = ud.volumeUsed || 0; cap = ud.volume || ud.capacity || 1; }
+        else if (ud.fill !== undefined) { cur = ud.fill || 0; cap = ud.capacity || ud.volume || 1; }
+        else if (ud.type === 'glue_can' || ud.type === 'primer_can') { cur = ud.volume || 0; cap = ud.capacity || 5; }
+        else return 0;
+        if (!(cap > 0)) return 0;
+        if (cur <= 0) return 0;
+        return Math.max(0, Math.min(1, cur / cap));
+    },
+    // 3.2: ЦМ тары смещается вниз по заполнению — полная устойчивее пустой
+    updateComOffset: function (o) {
+        var ud = o && o.userData;
+        if (!ud) return;
+        var fill = this.fillRatio(ud);
+        if (fill <= 0) { ud.comOffset = null; }
+        else {
+            var h = (this.geoms[ud.type] && this.geoms[ud.type].topY) || 0.3;
+            ud.comOffset = ud.comOffset || new THREE.Vector3();
+            ud.comOffset.y = -(h * 0.25) * fill;
+        }
+        ud._comFill = fill;
+    },
     getCOM: function (o) {
+        var ud = o.userData;
+        // 3.2: пересчёт только при изменении объёма (не каждый кадр)
+        if (ud && this.fillRatio(ud) !== ud._comFill) this.updateComOffset(o);
         var box = this._puBox.setFromObject(o);
         var c = box.getCenter(this._puCom);
-        if (o.userData && o.userData.comOffset) {
+        if (ud && ud.comOffset) {
             this._puComOffset = this._puComOffset || new THREE.Vector3();
-            this._puComOffset.copy(o.userData.comOffset).applyQuaternion(o.quaternion);
+            this._puComOffset.copy(ud.comOffset).applyQuaternion(o.quaternion);
             c.add(this._puComOffset);
         }
         return c;
@@ -1353,12 +1404,110 @@ window.GameRenderer = {
         return true;
     },
     nearestHullPoint: function (px, pz, hull) {
-        var best = hull[0], bd = Infinity;
-        for (var i = 0; i < hull.length; i++) {
-            var d = (hull[i].x - px) * (hull[i].x - px) + (hull[i].z - pz) * (hull[i].z - pz);
-            if (d < bd) { bd = d; best = hull[i]; }
+        // 3.4: ближайшая точка на ГРАНИЦЕ пятна (проекция на ребро), а не только вершина
+        var best = { x: hull[0].x, z: hull[0].z, y: hull[0].y || 0 }, bd = Infinity;
+        var n = hull.length;
+        if (n < 2) return best;
+        for (var i = 0; i < n; i++) {
+            var a = hull[i], b = hull[(i + 1) % n];
+            var abx = b.x - a.x, abz = b.z - a.z;
+            var len2 = abx * abx + abz * abz;
+            var t = len2 > 1e-12 ? ((px - a.x) * abx + (pz - a.z) * abz) / len2 : 0;
+            t = t < 0 ? 0 : (t > 1 ? 1 : t);
+            var qx = a.x + abx * t, qz = a.z + abz * t;
+            var d = (qx - px) * (qx - px) + (qz - pz) * (qz - pz);
+            if (d < bd) { bd = d; best = { x: qx, z: qz, y: (a.y || 0) + ((b.y || 0) - (a.y || 0)) * t }; }
         }
         return best;
+    },
+    // 3.1: полигон против полуплоскости n·pt >= c
+    clipHalfPlane: function (poly, nx, nz, c) {
+        var out = [];
+        var n = poly.length;
+        for (var i = 0; i < n; i++) {
+            var a = poly[i], b = poly[(i + 1) % n];
+            var da = nx * a.x + nz * a.z - c;
+            var db = nx * b.x + nz * b.z - c;
+            if (da >= 0) out.push({ x: a.x, z: a.z, y: a.y || 0 });
+            if ((da > 0 && db < 0) || (da < 0 && db > 0)) {
+                var t = da / (da - db);
+                out.push({
+                    x: a.x + (b.x - a.x) * t,
+                    z: a.z + (b.z - a.z) * t,
+                    y: (a.y || 0) + ((b.y || 0) - (a.y || 0)) * t
+                });
+            }
+        }
+        return out;
+    },
+    // 3.1: обрезка контура предмета AABB опоры по 4 полуплоскостям (Сазерленд–Ходгман)
+    clipHullToBox: function (poly, minX, maxX, minZ, maxZ) {
+        var p = this.clipHalfPlane(poly, 1, 0, minX);
+        if (p.length < 3) return p;
+        p = this.clipHalfPlane(p, -1, 0, -maxX);
+        if (p.length < 3) return p;
+        p = this.clipHalfPlane(p, 0, 1, minZ);
+        if (p.length < 3) return p;
+        return this.clipHalfPlane(p, 0, -1, -maxZ);
+    },
+    hullArea2D: function (poly) {
+        var n = poly.length;
+        if (n < 3) return 0;
+        var a = 0;
+        for (var i = 0; i < n; i++) {
+            var p1 = poly[i], p2 = poly[(i + 1) % n];
+            a += p1.x * p2.z - p2.x * p1.z;
+        }
+        return Math.abs(a) / 2;
+    },
+    // 3.4: знаковое расстояние от точки до границы пятна (>0 внутри, <0 вне)
+    hullEdgeDist: function (px, pz, poly) {
+        var n = poly.length;
+        if (n < 3) return -1;
+        var worst = Infinity;
+        for (var i = 0; i < n; i++) {
+            var p1 = poly[i], p2 = poly[(i + 1) % n];
+            var ex = p2.x - p1.x, ez = p2.z - p1.z;
+            var len = Math.sqrt(ex * ex + ez * ez) || 1;
+            var d = (ex * (pz - p1.z) - ez * (px - p1.x)) / len;
+            if (d < worst) worst = d;
+        }
+        return worst;
+    },
+    // 3.1: реальное пятно соприкосновения — контур предмета, обрезанный по опоре
+    // 4.1: ЕДИНАЯ модель опоры. margin >= 0 <=> предмет устойчив.
+    // Один и тот же расчёт в динамике (applyTipping) и в статике (тест K).
+    // patch.length >= 3: запас ЦМ до края пятна (зазор 0.02).
+    // patch.length == 2 (ребро): КРАЕВАЯ модель — ось = ребро,
+    //   устойчив если проекция ЦМ внутри сегмента с запасом >= 0.02 И поперёк <= 0.02.
+    supportMargin: function (cm, patch) {
+        var n = patch.length;
+        if (n >= 3) return this.hullEdgeDist(cm.x, cm.z, patch) - 0.02;
+        if (n === 2) {
+            var a = patch[0], b = patch[1];
+            var ex = b.x - a.x, ez = b.z - a.z;
+            var L = Math.sqrt(ex * ex + ez * ez) || 1e-6;
+            var ux = ex / L, uz = ez / L;
+            var vx = cm.x - a.x, vz = cm.z - a.z;
+            var t = vx * ux + vz * uz;            // вдоль ребра
+            var dperp = vx * uz - vz * ux;        // поперёк ребра (знак не важен)
+            var along = Math.min(t, L - t);       // запас до ближайшего конца
+            return Math.min(along - 0.02, 0.02 - Math.abs(dperp));
+        }
+        return -1;
+    },
+    getContactPatch: function (o, supportY, sup) {
+        var pts = this.getFootPoints(o, supportY);
+        if (!pts.length) return [];
+        var hull = this.convexHull2D(pts);
+        // опора — пол: пятно = весь контур предмета
+        if (!sup || sup.isFloor || !sup.hitObject) return hull;
+        var owner = this.ownerItem(sup.hitObject);
+        if (!owner || owner === o) return hull;
+        var oud = owner.userData;
+        var ab = (oud && oud._sleep && oud._sleep.asleep && oud._aabb)
+            ? oud._aabb : this._puTipBoxSup.setFromObject(owner);
+        return this.clipHullToBox(hull, ab.min.x, ab.max.x, ab.min.z, ab.max.z);
     },
     applyTipping: function () {
         var now = performance.now();
@@ -1370,33 +1519,45 @@ window.GameRenderer = {
         for (var i = 0; i < list.length; i++) {
             var o = list[i];
             if (!o || !o.userData) continue;
-            if (o.userData._sleep && o.userData._sleep.asleep) continue;
-            var tip = o.userData._tip;
+            var ud = o.userData;
+            // 3.3: спящему страж не нужен — он и так не двигается
+            if (ud._sleep && ud._sleep.asleep) continue;
+            var tip = ud._tip;
             if (tip) {
-                if (o.userData.isGhost || o.userData.isCarried || o.userData.isHeld) { o.userData._tip = null; continue; }
+                if (ud.isGhost || ud.isCarried || ud.isHeld) { ud._tip = null; continue; }
+                // 3.4: поворот по дуге вокруг ребра, ось строго горизонтальна
                 var k = Math.min(1, (now - tip.t0) / tip.dur);
-                o.quaternion.copy(tip.q0).slerp(tip.q1, k);
-                if (tip.p0 && tip.p1) o.position.copy(tip.p0).lerp(tip.p1, k);
+                this._puTipA.set(tip.ax, 0, tip.az);
+                this._puTipB.setFromAxisAngle(this._puTipA, tip.phi * k);
+                o.quaternion.copy(tip.q0).premultiply(this._puTipB);
+                this._puTipA.set(tip.p0x - tip.px, tip.p0y - tip.py, tip.p0z - tip.pz).applyQuaternion(this._puTipB);
+                o.position.set(tip.px + this._puTipA.x, tip.py + this._puTipA.y, tip.pz + this._puTipA.z);
                 if (k >= 1) {
-                    o.userData._tip = null;
-                    o.userData._tipCool = now + 800;
+                    ud._tip = null;
+                    ud._tipCool = now + 800;
+                    // 3.3: поза после падения становится эталоном стража
+                    if (ud._watchQ) ud._watchQ.copy(o.quaternion); else ud._watchQ = o.quaternion.clone();
+                    ud._watchT = now;
                     o.updateMatrixWorld();
+                    if (ud.velocity) ud.velocity.set(0, 0, 0);
+                    this.wakeItem(o);
                 }
                 continue;
             }
-            if ((o.userData._tipCool || 0) > now) continue;
-            if (o.userData.isGhost || o.userData.isCarried || o.userData.isHeld) continue;
-            var st = o.userData.type;
+            if ((ud._tipCool || 0) > now) continue;
+            if (ud.isGhost || ud.isCarried || ud.isHeld) continue;
+            var st = ud.type;
+            // 3.3: страж ориентации — только бодрствующий предмет БЕЗ активного _tip
             if (st === 'wallpaper_roll' || st === 'wallpaper' || st === 'exit' || st === 'sink' || st === 'tool' || st === 'tap_valve' || st === 'surface' || st === 'spill') {
-                if (o.userData.upright) continue;
-                if (o.userData.isCarried || o.userData.isHeld) {
-                    o.userData._watchQ = o.quaternion.clone();
-                    o.userData._watchT = now;
+                if (ud.upright) continue;
+                if (ud.isCarried || ud.isHeld) {
+                    ud._watchQ = o.quaternion.clone();
+                    ud._watchT = now;
                 } else {
-                    if (!o.userData._watchQ) o.userData._watchQ = o.quaternion.clone();
-                    var wt = o.userData._watchT || 0;
+                    if (!ud._watchQ) ud._watchQ = o.quaternion.clone();
+                    var wt = ud._watchT || 0;
                     if (now - wt > 500) {
-                        var wq = o.userData._watchQ;
+                        var wq = ud._watchQ;
                         if (Math.abs(o.quaternion.x - wq.x) > 1e-4 || Math.abs(o.quaternion.y - wq.y) > 1e-4 ||
                             Math.abs(o.quaternion.z - wq.z) > 1e-4 || Math.abs(o.quaternion.w - wq.w) > 1e-4) {
                             o.quaternion.copy(wq);
@@ -1407,8 +1568,8 @@ window.GameRenderer = {
                 continue;
             }
             o.updateMatrixWorld();
-            var box = new THREE.Box3().setFromObject(o);
-            var vel = o.userData.velocity;
+            var box = this._puTipBox.setFromObject(o);
+            var vel = ud.velocity;
             var calm2 = !vel || (vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) < 0.01;
             if (calm2) {
                 var below = this.findSupport(o.position.x, o.position.z, box.min.y + 0.01, o, 2.5);
@@ -1419,27 +1580,22 @@ window.GameRenderer = {
                     continue;
                 }
             }
-            var supportY = this.findSupport(o.position.x, o.position.z, box.max.y, o, 2.0).y;
-            var pts = this.getFootPoints(o, supportY);
-            if (!pts.length) continue;
-            var hull = this.convexHull2D(pts);
+            // 3.1: пятно контакта = контур предмета, обрезанный AABB опоры
+            var sup = this.findSupport(o.position.x, o.position.z, box.max.y, o, 2.0, box.min.y + 0.02);
+            var supportY = sup.y;
+            var patch = this.getContactPatch(o, supportY, sup);
             var cm = this.getCOM(o);
-            var area = 0;
-            if (hull.length >= 3) {
-                for (var k = 0; k < hull.length; k++) {
-                    var p1 = hull[k], p2 = hull[(k + 1) % hull.length];
-                    area += p1.x * p2.z - p2.x * p1.z;
-                }
-                area = Math.abs(area) / 2;
-            }
-            if (!o.userData._dbgT || now - o.userData._dbgT > 1000) {
-                o.userData._dbgT = now;
-                var inH = this.pointInHull(cm.x, cm.z, hull);
-                console.log('[tip]', st, 'pts:', pts.length, 'hull:', hull.length, 'area:', area.toFixed(4), 'inHull:', inH, 'cool:', Math.max(0, ((o.userData._tipCool || 0) - now)).toFixed(0));
-            }
-            var narrow = hull.length < 3 || area < 0.002;
-            if (!narrow && this.pointInHull(cm.x, cm.z, hull)) continue;
-            var np = this.nearestHullPoint(cm.x, cm.z, hull);
+            var area = this.hullArea2D(patch);
+            // 3.1: пятно вырождено (< 3 точек или < 0.002 м²) — предмет не удержится
+            var degenerate = patch.length < 3 || area < 0.002;
+            // 4.1: единый margin (краевая модель для ребра, запас пятна для полигона)
+            var margin = this.supportMargin(cm, patch);
+            // 3.4: ЦМ внутри пятна с запасом — устойчив
+            if (margin >= 0) continue;
+            // ЦМ всё ещё над невырожденным пятном — не падаем
+            if (!degenerate && this.hullEdgeDist(cm.x, cm.z, patch) > 0) continue;
+            var np = patch.length === 2 ? this.nearestHullPoint(cm.x, cm.z, patch)
+                : (degenerate ? { x: cm.x, z: cm.z, y: supportY } : this.nearestHullPoint(cm.x, cm.z, patch));
             var dx = cm.x - np.x, dz = cm.z - np.z;
             var dl = Math.sqrt(dx * dx + dz * dz);
             var effUp = this.getEffectiveUp(o).up;
@@ -1449,21 +1605,29 @@ window.GameRenderer = {
             }
             if (dl < 1e-4) { dx = 1; dz = 0; dl = 1; }
             dx /= dl; dz /= dl;
+            // 3.4: стена держит прислонённое
             var leanWall = (dx > 0.3 && box.max.x > halfW - 0.02) || (dx < -0.3 && box.min.x < -halfW + 0.02) || (dz > 0.3 && box.max.z > halfD - 0.02) || (dz < -0.3 && box.min.z < -halfD + 0.02);
             if (leanWall) continue;
-            var up = effUp;
             var w = this.getMass(o);
-            var uA = up.x * dx + up.z * dz;
-            var uV = up.y;
-            var phi = Math.atan2(uV, uA);
+            var uA = effUp.x * dx + effUp.z * dz;
+            var phi = Math.atan2(effUp.y, uA);
             if (phi < 0.05 || phi > Math.PI - 0.05) continue;
-            var axis = this._puB1.set(dz, 0, -dx);
-            var qd = this._puB2.setFromAxisAngle(axis, phi);
-            var q1 = o.quaternion.clone().premultiply(qd);
-            var piv = this._puTipPiv.set(np.x, np.y !== undefined ? np.y : supportY, np.z);
-            var rel0 = o.position.clone().sub(piv);
-            var p1 = piv.clone().add(rel0.clone().applyQuaternion(qd));
-            o.userData._tip = { q0: o.quaternion.clone(), q1: q1, p0: o.position.clone(), p1: p1, t0: now, dur: 450 + Math.min(500, w * 25) };
+            // 3.4: ось вращения строго горизонтальна: (dz, 0, -dx) — компоненты Y нет
+            var ax = dz, az = -dx;
+            this._puTipB.setFromAxisAngle(this._puTipA.set(ax, 0, az), phi);
+            this._puTipPiv.set(np.x, (np.y !== undefined ? np.y : supportY), np.z);
+            this._puTipA.set(o.position.x - this._puTipPiv.x, o.position.y - this._puTipPiv.y, o.position.z - this._puTipPiv.z)
+                .applyQuaternion(this._puTipB);
+            ud._tip = {
+                q0: o.quaternion.clone(), phi: phi, ax: ax, az: az,
+                px: this._puTipPiv.x, py: this._puTipPiv.y, pz: this._puTipPiv.z,
+                p0x: o.position.x, p0y: o.position.y, p0z: o.position.z,
+                t0: now, dur: 350 + Math.min(250, w * 12)
+            };
+            // журнал осей падения (аллоцируется только при старте падения, не в покое)
+            if (!ud._tipAxes) ud._tipAxes = [];
+            if (ud._tipAxes.length < 12) ud._tipAxes.push({ x: ax, y: 0, z: az });
+            if (vel) vel.set(0, 0, 0);
         }
     },
     getGeom: function (type) { return this.geoms[type] || { radius: 0.2, topY: 0.3 }; },

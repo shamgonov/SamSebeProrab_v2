@@ -146,7 +146,8 @@ const rate = 1 - IS.state(test).wet;
 ck(rate > 0.015 && rate < 0.030, 'сушка за 1 с = ' + rate.toFixed(4) + ' (ожидалось ~0.021, не двойная ~0.042)');
 
 // ---------- Тест 6б: реальный updateWetness из renderer.js не сушит предметы ----------
-const rsrc = fs.readFileSync(P + 'js/render/renderer.js', 'utf8');
+// Файл хранится в CRLF — нормализуем переводы строк, иначе regex по \n не находит метод
+const rsrc = fs.readFileSync(P + 'js/render/renderer.js', 'utf8').replace(/\r\n/g, '\n');
 const mm = rsrc.match(/updateWetness: function \(delta\) \{([\s\S]*?)\n    \},\n    render:/);
 ck(!!mm, 'updateWetness извлечён из renderer.js');
 if (mm) {

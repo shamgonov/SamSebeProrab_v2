@@ -5,7 +5,12 @@
    D. спящие: 0 изменений позиции/кватерниона за 100 кадров
    E. куча из 5 предметов в одну точку → 0 пересечений через 2 сек, все на полу, ни один выше 1.0 м
    F. нож и рулетка падают и спят
-   G. аллокации: < 10 vec3, 0 Box3, 0 Quaternion за кадр в покое
+   G. аллокации: < 10 vec3, 0 Box3, 0 Quaternion за кадр в покое; спят все 17/17 (строгий G)
+   H. ЦМ канистры смещается при наклоне, comOffset.y < 0 при заполнении
+   I. канистра на ребре: без NaN, ось падения строго горизонтальна (y==0)
+   J. пятно контакта обрезано AABB опоры (опора меньше основания)
+   K. полная канистра устойчивее пустой (ЦМ ниже, запас до края пятна больше)
+   L. на границе устойчивости нет дрожания: <= 2 стартов падения за 180 кадров; max |Δугла| за кадр < 2.0°
 */
 
 async function findPage() {
@@ -282,15 +287,16 @@ async function findPage() {
                 THREE.Quaternion = function(){ cQ++; return new oQ(); };
                 return frames(100).then(function(){
                     THREE.Box3 = oB; THREE.Vector3 = oV; THREE.Quaternion = oQ;
-                    var asleep = 0, total = 0;
+                    var asleep = 0, total = 0, awakeList = [];
                     var FIXED = { wallpaper:1, exit:1, sink:1, tap_valve:1, spill:1, surface:1, glued_wallpaper:1 };
                     for (var i = 0; i < R.interactableObjects.length; i++) {
-                        var u = R.interactableObjects[i].userData || {};
+                        var o = R.interactableObjects[i], u = o.userData || {};
                         if (!u.type || FIXED[u.type] || u.isGhost || u.isCarried || u.isHeld) continue;
                         total++;
                         if (u._sleep && u._sleep.asleep) asleep++;
+                        else awakeList.push((u.type||'?') + (u.name?'/'+u.name:'') + ' y=' + o.position.y.toFixed(3) + ' still=' + (u._sleep ? Math.round(u._sleep.still||0) : 'no'));
                     }
-                    return { box3: cB, vec3: cV, quat: cQ,
+                    return { box3: cB, vec3: cV, quat: cQ, awakeList: awakeList,
                         vec3PerFrame: +(cV/100).toFixed(2), box3PerFrame: +(cB/100).toFixed(2), quatPerFrame: +(cQ/100).toFixed(2),
                         asleep: asleep, total: total };
                 });
@@ -301,7 +307,186 @@ async function findPage() {
         ck(g.vec3PerFrame < 10, 'G. Vector3/кадр: ' + g.vec3PerFrame + ' (цель < 10)');
         ck(g.box3PerFrame === 0, 'G. Box3/кадр: ' + g.box3PerFrame + ' (цель 0)');
         ck(g.quatPerFrame === 0, 'G. Quaternion/кадр: ' + g.quatPerFrame + ' (цель 0)');
-        ck(g.asleep === g.total, 'G. спят все: ' + g.asleep + '/' + g.total);
+        ck(g.total - g.asleep === 0, 'G. спят все: ' + g.asleep + '/' + g.total + (g.awakeList && g.awakeList.length ? ' → ' + g.awakeList.join(' | ') : ''));
+
+        // ==========================================
+        // H. Наклон канистры: ЦМ сдвигается при наклоне
+        // ==========================================
+        r = await evaluate(`(function(){
+            var R = window.GameRenderer;
+            function frames(n) { return new Promise(function(resolve){ var k=0; (function step(){ if(++k>=n) return resolve(); requestAnimationFrame(step); })(); }); }
+            return frames(20).then(function(){
+                R.addCanister(0, 0, 'glue_can', 'CAN_H', 0xffffff, 0x222222);
+                var can;
+                for (var i=R.interactableObjects.length-1;i>=0;i--){ var u=R.interactableObjects[i].userData||{}; if(u.name==='CAN_H'){ can=R.interactableObjects[i]; break; } }
+                if (!can) return { err:'no can' };
+                var ud = can.userData;
+                ud.volume = 5; ud.capacity = 5;
+                can.position.set(0, 0.15, 0); can.rotation.set(0, 0, 0); can.updateMatrixWorld(true);
+                R.updateComOffset(can);
+                var comUp = R.getCOM(can).clone();
+                var offUp = ud.comOffset ? ud.comOffset.y : null;
+                can.rotation.set(0, 0, Math.PI/2); can.updateMatrixWorld(true);
+                var comSide = R.getCOM(can).clone();
+                var dx = comSide.x - comUp.x, dz = comSide.z - comUp.z;
+                return { dx:+dx.toFixed(4), shift:+(dx*dx+dz*dz).toFixed(5), offUp:offUp, comUpY:+comUp.y.toFixed(4), comSideY:+comSide.y.toFixed(4) };
+            });
+        })()`);
+
+        let h = r.result.value;
+        ck(h && h.shift > 0.0005, 'H. ЦМ сдвинулся при наклоне (shift>0.0005): shift=' + (h && h.shift) + ' dx=' + (h && h.dx) + (h && h.err ? ' err=' + h.err : ''));
+        ck(h && h.offUp !== null && h.offUp < 0, 'H. comOffset.y вниз при заполнении: offUp=' + (h && h.offUp));
+        ck(h && h.comSideY < h.comUpY, 'H. ЦМ опустился после завала: up=' + (h && h.comUpY) + ' side=' + (h && h.comSideY));
+
+        // ==========================================
+        // I. Канистра на ребре: без NaN, ось падения горизонтальна
+        // ==========================================
+        r = await evaluate(`(function(){
+            var R = window.GameRenderer;
+            function frames(n) { return new Promise(function(resolve){ var k=0; (function step(){ if(++k>=n) return resolve(); requestAnimationFrame(step); })(); }); }
+            return frames(20).then(function(){
+                R.addCanister(0, 0, 'glue_can', 'CAN_I', 0xffffff, 0x222222);
+                var can;
+                for (var i=R.interactableObjects.length-1;i>=0;i--){ var u=R.interactableObjects[i].userData||{}; if(u.name==='CAN_I'){ can=R.interactableObjects[i]; break; } }
+                if (!can) return { err:'no can' };
+                var ud = can.userData;
+                ud.volume = 2.5; ud.capacity = 5; R.updateComOffset(can);
+                can.position.set(0, 0.15 * Math.sin(Math.PI/2 - 0.15), 0);
+                can.rotation.set(0, 0, Math.PI/2 - 0.15); can.updateMatrixWorld(true);
+                ud._tip = null; ud._tipCool = 0; ud._tipAxes = [];
+                if (ud._sleep) ud._sleep.asleep = false;
+                ud._watchQ = can.quaternion.clone(); ud._watchT = performance.now();
+                return frames(240).then(function(){
+                    var q = can.quaternion;
+                    var nan = [q.x,q.y,q.z,q.w,can.position.x,can.position.y,can.position.z].some(function(v){ return !isFinite(v); });
+                    var axes = ud._tipAxes || [];
+                    var allY0 = axes.every(function(a){ return Math.abs(a.y) < 1e-6; });
+                    return { nan:nan, hasAxes: axes.length>0, allY0: allY0, count: axes.length, lastAxis: axes.length?axes[axes.length-1]:null };
+                });
+            });
+        })()`);
+
+        let ir = r.result.value;
+        ck(ir && !ir.nan, 'I. нет NaN в трансформации: ' + JSON.stringify(ir));
+        ck(ir && ir.hasAxes, 'I. падение началось (журнал осей непуст): count=' + (ir && ir.count));
+        ck(ir && ir.hasAxes && ir.allY0, 'I. ось падения горизонтальна (y==0): last=' + JSON.stringify(ir && ir.lastAxis));
+
+        // ==========================================
+        // J. Опора меньше основания: пятно обрезано AABB опоры
+        // ==========================================
+        r = await evaluate(`(function(){
+            var R = window.GameRenderer;
+            function frames(n) { return new Promise(function(resolve){ var k=0; (function step(){ if(++k>=n) return resolve(); requestAnimationFrame(step); })(); }); }
+            return frames(20).then(function(){
+                var sup = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), new THREE.MeshBasicMaterial());
+                sup.position.set(0, 0.1, 0);
+                sup.userData = { type:'testSup', interactive:true };
+                R.scene.add(sup); R.interactableObjects.push(sup);
+                sup.updateMatrixWorld(true);
+                var top = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.5), new THREE.MeshBasicMaterial());
+                top.position.set(0, 0.25, 0);
+                top.userData = { type:'testTop', interactive:true, velocity:new THREE.Vector3(0,0,0) };
+                R.scene.add(top); R.interactableObjects.push(top);
+                top.updateMatrixWorld(true);
+                var supInfo = { y: 0.2, isFloor: false, hitObject: sup };
+                var patch = R.getContactPatch(top, 0.2, supInfo);
+                var raw = R.convexHull2D(R.getFootPoints(top, 0.2));
+                var out = { n: patch.length, area: +R.hullArea2D(patch).toFixed(4), rawN: raw.length, rawArea: +R.hullArea2D(raw).toFixed(4) };
+                var ia = R.interactableObjects.indexOf(sup); if (ia >= 0) R.interactableObjects.splice(ia, 1);
+                var ib = R.interactableObjects.indexOf(top); if (ib >= 0) R.interactableObjects.splice(ib, 1);
+                R.scene.remove(sup); R.scene.remove(top);
+                return out;
+            });
+        })()`);
+
+        let jr = r.result.value;
+        ck(jr && jr.rawArea > 0.2, 'J. без опоры пятно = всё основание: rawArea=' + (jr && jr.rawArea) + ' n=' + (jr && jr.rawN));
+        ck(jr && jr.area > 0.035 && jr.area < 0.045, 'J. пятно обрезано опорой 0.2x0.2 (~0.04): area=' + (jr && jr.area) + ' n=' + (jr && jr.n));
+        ck(jr && jr.area < jr.rawArea, 'J. обрезка уменьшила пятно: ' + (jr && jr.rawArea) + ' -> ' + (jr && jr.area));
+
+        // ==========================================
+        // ==========================================
+        // K. Полная канистра устойчивее пустой (статика ЦМ)
+        // ==========================================
+        r = await evaluate(`(function(){
+            var R = window.GameRenderer;
+            function frames(n) { return new Promise(function(resolve){ var k=0; (function step(){ if(++k>=n) return resolve(); requestAnimationFrame(step); })(); }); }
+            return frames(20).then(function(){
+                R.addCanister(-2, 0, 'glue_can', 'CAN_E', 0xffffff, 0x222222);
+                R.addCanister(2, 0, 'glue_can', 'CAN_F', 0xffffff, 0x222222);
+                var empty = null, full = null;
+                for (var i=R.interactableObjects.length-1;i>=0;i--){ var u=R.interactableObjects[i].userData||{}; if(u.name==='CAN_E') empty=R.interactableObjects[i]; if(u.name==='CAN_F') full=R.interactableObjects[i]; }
+                if (!empty || !full) return { err:'no cans' };
+                empty.userData.volume = 0; empty.userData.capacity = 5; R.updateComOffset(empty);
+                full.userData.volume = 5;  full.userData.capacity = 5; R.updateComOffset(full);
+                var ang = 40 * Math.PI/180;
+                // ставим канистры на ребро (низ точки касаются пола)
+                [empty, full].forEach(function(c){ c.position.set(c.position.x, 0.15 * Math.sin(ang), 0); c.rotation.set(0, 0, ang); c.updateMatrixWorld(true); });
+                // статический запас: margin = cm.x - pivotX, pivotX = X - 0.15*cos(ang)
+                function margin(c) {
+                    var cm = R.getCOM(c).clone();
+                    var pivotX = c.position.x - 0.15 * Math.cos(ang);
+                    var m = +(cm.x - pivotX).toFixed(4);
+                    return { margin: m, comX: +cm.x.toFixed(4), comY: +cm.y.toFixed(4) };
+                }
+                return { e: margin(empty), f: margin(full) };
+            });
+        })()`);
+
+        let kr = r.result.value;
+        ck(kr && kr.e && kr.f && !(kr.e || kr.f).err, 'K. канистры созданы: ' + JSON.stringify(kr));
+        ck(kr && kr.f.comY < kr.e.comY, 'K. ЦМ полной ниже: empty=' + (kr&&kr.e&&kr.e.comY) + ' full=' + (kr&&kr.f&&kr.f.comY));
+        ck(kr && kr.f.margin > kr.e.margin, 'K. запас полной больше: empty=' + (kr&&kr.e&&kr.e.margin) + ' full=' + (kr&&kr.f&&kr.f.margin));
+        ck(kr && kr.e.margin < 0 && kr.f.margin > 0, 'K. при 40° пустая падает (margin<0), полная стоит (margin>0): empty=' + (kr&&kr.e&&kr.e.margin) + ' full=' + (kr&&kr.f&&kr.f.margin));
+
+        // ==========================================
+        // L. На границе устойчивости: без дрожания и самопроизвольного вращения
+        // ==========================================
+        r = await evaluate(`(function(){
+            var R = window.GameRenderer;
+            function frames(n) { return new Promise(function(resolve){ var k=0; (function step(){ if(++k>=n) return resolve(); requestAnimationFrame(step); })(); }); }
+            return frames(20).then(function(){
+                R.addCanister(-3, 2, 'glue_can', 'CAN_L', 0xffffff, 0x222222);
+                var can;
+                for (var i=R.interactableObjects.length-1;i>=0;i--){ var u=R.interactableObjects[i].userData||{}; if(u.name==='CAN_L'){ can=R.interactableObjects[i]; break; } }
+                if (!can) return { err:'no can' };
+                can.userData.volume = 2.5; can.userData.capacity = 5; R.updateComOffset(can);
+                var ang = 0.08;
+                can.position.set(-3, 0.15 * Math.sin(ang), 2);
+                can.rotation.set(0, 0, ang); can.updateMatrixWorld(true);
+                can.userData._tip = null; can.userData._tipCool = 0;
+                if (can.userData._sleep) can.userData._sleep.asleep = false;
+                can.userData._watchQ = can.quaternion.clone(); can.userData._watchT = performance.now();
+                var q0 = can.quaternion.clone(); var p0 = can.position.clone();
+                var origAT = R.applyTipping;
+                var cnt = { v: 0 };
+                var prevQ = can.quaternion.clone();
+                var maxDeltaDeg = 0;
+                R.applyTipping = function(){
+                    var before = !!can.userData._tip;
+                    origAT.call(R);
+                    if (can.userData._tip && !before) cnt.v++;
+                    var q = can.quaternion;
+                    var d = Math.abs(q.dot(prevQ));
+                    var deltaDeg = 2 * Math.acos(Math.min(1, d)) * 180 / Math.PI;
+                    if (deltaDeg > maxDeltaDeg) maxDeltaDeg = deltaDeg;
+                    prevQ.copy(q);
+                };
+                return frames(180).then(function(){
+                    R.applyTipping = origAT;
+                    var q = can.quaternion;
+                    var nan = [q.x,q.y,q.z,q.w,can.position.x,can.position.y,can.position.z].some(function(v){ return !isFinite(v); });
+                    var dq = Math.abs(q.dot(q0));
+                    return { starts: cnt.v, nan: nan, dp: +can.position.distanceTo(p0).toFixed(5), rot: +(1-dq).toFixed(6), maxDeltaDeg: +maxDeltaDeg.toFixed(4), asleep: !!(can.userData._sleep && can.userData._sleep.asleep) };
+                });
+            });
+        })()`);
+
+        let lr = r.result.value;
+        ck(lr && lr.starts <= 2, 'L. нет дрожания: стартов падения <= 2 за 180 кадров: starts=' + (lr && lr.starts) + (lr && lr.err ? ' err=' + lr.err : ''));
+        ck(lr && !lr.nan, 'L. нет NaN: ' + JSON.stringify(lr));
+        ck(lr && lr.rot < 1e-4, 'L. в покое не вращается: dQ=' + (lr && lr.rot) + ' dp=' + (lr && lr.dp) + ' asleep=' + (lr && lr.asleep));
+        ck(lr && lr.maxDeltaDeg < 2.0, 'L. max Δугла за кадр < 2.0°: maxDeltaDeg=' + (lr && lr.maxDeltaDeg) + '°');
 
         // ==========================================
         // TEARDOWN

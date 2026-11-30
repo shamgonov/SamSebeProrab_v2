@@ -2,4 +2,6 @@
 .chrome-cdp/
 
 _archive/
-.chrome-cdp/
+
+# Временные файлы агентов
+_tmp_*

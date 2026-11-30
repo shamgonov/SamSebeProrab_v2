@@ -1747,6 +1747,7 @@ window.GameLogic = {
          }
          R.updateDebris(delta);
          R.applyGravityToTools(delta);
+         R.applyTipping();
          R.separateItems();
          R.clampAllItems();
          R.updateBagVisual();

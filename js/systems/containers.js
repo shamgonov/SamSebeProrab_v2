@@ -9,10 +9,14 @@ function cap(ud) { return ud.cut ? (ud.capacity || 2.5) : (ud.type === "bucket" 
 function liq(ud) { return ud.type === "bucket" && !ud.cut ? (ud.volumeUsed || 0) : (ud.fill || 0); }
 function setLiq(ud, v) {
     if (ud.type === "bucket" && !ud.cut) ud.volumeUsed = v; else ud.fill = v;
-    // изменение объёма меняет ЦМ — будим предмет
+    // изменение объёма меняет ЦМ — будим предмет и пересчитываем смещение ЦМ
     var list = R.interactableObjects;
     for (var i = 0; i < list.length; i++) {
-        if (list[i].userData === ud) { R.wakeItem(list[i]); break; }
+        if (list[i].userData === ud) {
+            if (R.updateComOffset) R.updateComOffset(list[i]);
+            R.wakeItem(list[i]);
+            break;
+        }
     }
 }
 function kindOf(ud) { return ud.type === "bucket" && !ud.cut ? ud.content : ud.liquidType; }
