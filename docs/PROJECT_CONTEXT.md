@@ -208,6 +208,18 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 
 ## История изменений
 
+### Tray overflow: verified worktree update
+- Added js/systems/tray-spill.js after bucket-spill.js.
+- Automatic overflow supports the ordinary tray and cut canisters using approximate rectangular cavities and actual orientation.
+- The final positive residue is transferred rather than silently discarded; an empty container clears liquidType.
+- _tray_spill_test.js: 31 checks passed, including retention, handler volume accounting, held-container exclusion and receiver failure.
+- Manual Yandex Browser test: ordinary tray received 1 litre of test water and was inverted by script; it emptied and produced a real water spill.
+- Observed spill volume was 0.7928124896 litres after elapsed gameplay. Evaporation was active; exact end-to-end conservation was not measured.
+- Cut-canister overflow is verified by isolated tests only. Natural tipping was not verified by the manual inversion test.
+- Compatibility: support regression PASS, bucket overflow 48 checks PASS, v6 PASS; v5 failed G only (roll asleep 16/17, y=0.294, still=0).
+- Physical content mass, liquid COM, tilted liquid rendering, granular pouring and mixing remain outside this change.
+
+
 ### Support and bucket overflow: verified worktree update
 - Sleeping bodies record one support and wake if it is removed, carried, moved, rotated or scaled; this is not a full contact graph.
 - Empty contact patches no longer create an artificial tipping pivot.
