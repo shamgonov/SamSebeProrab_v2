@@ -233,10 +233,12 @@ window.GameLogic = {
          var obj = this.lastHit ? this.resolveInteractable(this.lastHit.object) : { userData: userData };
          var kind = this.strokeKindFor(userData);
          if (kind) {
-             var info = this.STROKE_KINDS[kind];
-             var res = (kind === "tear" || kind === "dry" || kind === "wipe") ? "силы " + Math.round(window.GameData.stamina)
+             // kind может прийти из Hooks.registerStroke (напр. "ragwipe") — его нет в STROKE_KINDS
+             var info = this.STROKE_KINDS[kind] || (window.Hooks && window.Hooks.strokeDef(kind));
+             var res = (kind === "tear" || kind === "dry" || kind === "wipe" || !info || info.cost === undefined)
+                 ? "силы " + Math.round(window.GameData.stamina)
                  : "заряд " + Math.round((window.GameData.rollerCharge || 0) * 100) + "%";
-             return "ЛКМ + ВЕДИ МЫШЬЮ — " + info.label + " · " + res;
+             return "ЛКМ + ВЕДИ МЫШЬЮ — " + ((info && info.label) || kind) + " · " + res;
          }
          var items = this.getContextActions(obj, userData);
          if (!items.length) return userData.type === "wallpaper" ? "Возьми валик или скребок" : "";
@@ -947,7 +949,9 @@ window.GameLogic = {
     // ДЕДУП по label (нижний регистр) — оставляем первый
     var seen = {}, deduped = [];
     for (var k = 0; k < acts.length; k++) {
-        var a = acts[k], key = (a.label || a.id || '').toLowerCase().trim();
+        var a = acts[k];
+        if (!a) continue;
+        var key = (a.label || a.id || '').toLowerCase().trim();
         if (!key || seen[key]) continue;
         seen[key] = 1; deduped.push(a);
     }
@@ -1018,7 +1022,7 @@ window.GameLogic = {
          var s = this.stroke;
          if (!this.strokeEl) return;
          if (!s) { this.strokeEl.classList.remove("active"); return; }
-         var info = this.STROKE_KINDS[s.kind], data = window.GameData, R = window.GameRenderer;
+         var info = this.STROKE_KINDS[s.kind] || (window.Hooks && window.Hooks.strokeDef(s.kind)) || { label: s.kind }, data = window.GameData, R = window.GameRenderer;
          var pct;
          if (s.kind === "wipe") pct = Math.min(1, s.obj.userData._wipe || 0);
          else if (s.kind === "wet") pct = Math.min(1, R.wetnessOf(s.obj));
@@ -1140,7 +1144,7 @@ window.GameLogic = {
              if (s.lastUV && hasUV) { var res = R.strokeLine(obj, s.lastUV, uv, kind); fresh = res.cells; moved = res.dist; }
              else if (hasUV) { fresh = R.strokeStamp(obj, uv, kind); }
              if (fresh > 0) {
-                 var info0 = this.STROKE_KINDS[kind];
+                 var info0 = this.STROKE_KINDS[kind] || { cost: 0, done: 1 };
                  R.spawnStrokeFX(hit.point, nrm, kind, Math.min(6, fresh));
                  if (kind === "tear") {
                      data.stamina = Math.max(0, data.stamina - info0.cost * fresh);
@@ -1153,7 +1157,7 @@ window.GameLogic = {
              if (kind === "water" && prog0 >= 0.5) ud.wet = true;
              if (kind === "primer") ud.primed = prog0;
              if (kind === "glue") ud.glued = prog0;
-             if (!s.announced && prog0 >= this.STROKE_KINDS[kind].done) {
+             if (!s.announced && prog0 >= (this.STROKE_KINDS[kind] || { done: 1 }).done) {
                  s.announced = true;
                  var msg = { water: "Обои напитались водой — скребок пойдёт легче",
                      primer: "Грунтовка " + Math.round(prog0 * 100) + "% — можно клеить",
@@ -1200,7 +1204,7 @@ window.GameLogic = {
          if (kind !== "tear" && !(data.rollerCharge > 0)) { this.showHintText("Валик сухой — обмакни в ведро (R)"); return; }
          var fresh = R.strokeStamp(t.obj, uv, kind);
          if (kind === "tear") { data.stamina = Math.max(0, data.stamina - 0.3 * Math.max(1, fresh)); this.renderStamina(); }
-         else { data.rollerCharge = Math.max(0, data.rollerCharge - this.STROKE_KINDS[kind].cost * Math.max(1, fresh)); }
+         else { data.rollerCharge = Math.max(0, data.rollerCharge - (this.STROKE_KINDS[kind] || { cost: 0 }).cost * Math.max(1, fresh)); }
          var prog = R.strokeProgress(t.obj, kind);
          if (kind === "primer") t.ud.primed = prog;
          if (kind === "glue") t.ud.glued = prog;

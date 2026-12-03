@@ -18,7 +18,9 @@ var H = window.Hooks = {
             try { a = this._act[i](o, u); } catch (e) { console.error('[hook act #' + i + ']', e.message); continue; }
             if (!a || !a.length) continue;
             for (var j = 0; j < a.length; j++) {
-                var it = a[j], key = (it.id || it.label || '').toLowerCase();
+                var it = a[j];
+                if (!it) continue;
+                var key = (it.id || it.label || '').toLowerCase();
                 if (!key || seen[key]) continue;
                 seen[key] = 1; r.push(it);
             }

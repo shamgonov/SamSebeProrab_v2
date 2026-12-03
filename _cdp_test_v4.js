@@ -40,7 +40,11 @@ ws.onmessage = (ev) => {
     }
     if (msg.method === 'Runtime.exceptionThrown') {
         const d = msg.params.exceptionDetails;
-        exceptions.push((d.exception && (d.exception.description || d.exception.value)) || d.text);
+        // Провал обязан быть объясним: тащим стек, а не только сообщение
+        const frames = ((d.stackTrace && d.stackTrace.callFrames) || [])
+            .map(f => (f.functionName || '?') + '@' + (f.url || '').split('/').pop() + ':' + f.lineNumber).join(' <- ');
+        const head = (d.exception && (d.exception.description || d.exception.value)) || d.text;
+        exceptions.push(head + (frames ? ' << ' + frames : ''));
     }
     if (msg.method === 'Log.entryAdded') {
         const e = msg.params.entry;
@@ -365,6 +369,8 @@ ws.onopen = async () => {
     // ==========================================
     ck(errors.length === 0, 'ошибок в консоли: ' + errors.length + (errors.length ? ' → ' + errors.slice(0, 4).join(' | ') : ''));
     ck(exceptions.length === 0, 'необработанных исключений: ' + exceptions.length);
+    // Детали — всегда, иначе провал нечем объяснить (ошибок консоли может и не быть)
+    if (exceptions.length) out.push('  ' + exceptions.slice(0, 3).join('\n  '));
 
     console.log(out.join('\n'));
     const failed = out.filter(l => l.startsWith('ОТКАЗ')).length;

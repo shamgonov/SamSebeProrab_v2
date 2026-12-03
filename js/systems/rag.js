@@ -14,6 +14,7 @@ window.Hooks.onHint(function (o, ud) {
 });
 window.Hooks.registerStroke({
     id: "ragwipe",
+    label: "вытереть тряпкой", done: 1.0, // без cost: трётся за силу (stamina), не за заряд валика
     match: function (ud, o) {
         var m = ragMesh(); if (!m || !ud || !o) return false;
         var s = IS.state(m);
