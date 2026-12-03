@@ -60,7 +60,7 @@
 ### Порядок загрузки скриптов в index.html (критично)
 Фактический порядок (строки 63–92 index.html, проверено 2026-11-25):
 
-js/lib/three.min.js → core/constants.js → core/events.js → core/keys.js → core/utils.js → core/event-bus.js → core/debug.js → defs/items.js → defs/materials.js → defs/reactions.js → data.js → systems/audio.js → systems/physics.js → render/renderer.js → systems/interaction.js → ui/hud.js → game.js → core/hooks.js → **systems/wet-sync.js** → systems/itemstate.js → systems/rag.js → systems/soak.js → systems/hands.js → systems/visuals.js → systems/tracks.js → systems/containers.js → systems/fixes.js → systems/unroll.js → systems/tester-menu.js → core/changelog.js
+js/lib/three.min.js → core/constants.js → core/events.js → core/keys.js → core/utils.js → core/event-bus.js → core/debug.js → defs/items.js → defs/materials.js → defs/reactions.js → data.js → systems/audio.js → systems/physics.js → render/renderer.js → systems/interaction.js → ui/hud.js → game.js → core/hooks.js → systems/placement.js → **systems/wet-sync.js** → systems/itemstate.js → systems/rag.js → systems/soak.js → systems/hands.js → systems/visuals.js → systems/tracks.js → systems/containers.js → systems/fixes.js → systems/unroll.js → systems/tester-menu.js → core/changelog.js
 
 Почему именно так:
 - **three.min.js — первым.** `renderer.js` вызывает `new THREE.Scene()` сразу при загрузке модуля.
@@ -92,6 +92,13 @@ js/lib/three.min.js → core/constants.js → core/events.js → core/keys.js �
 - Восстановление отдельного файла для чтения: `git show b45c3a1:patch_имя.js > patch_имя.js` (источник — коммит `b45c3a1`, до чистки).
 
 ## Реализованные механики
+
+### Precise placement (verified 2026-12-04)
+[x] `js/systems/placement.js`: ghost preview, AABB validation and placement on floor/items.
+[x] Open the E action menu while carrying a supported item and select precise placement.
+[x] In placement: E/LMB commits, Q cancels, wheel rotates by 15 degrees; F toggles roll upright/lying.
+[x] Invalid commit keeps the item in hand and the placement mode active.
+[x] Lying roll yaw and E/Q repeat/release suppression are covered by v6 J (synthetic keyboard events).
 
 ### Модуль 1: Снятие обоев и уборка ✅
 [x] Движение WASD + обзор мышью (Pointer Lock)
@@ -190,6 +197,9 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 > Правильный способ намочить/испачкать предмет — `IS.addWet(obj, литры)` / `IS.state(obj)`.
 
 ## Известные дыры v2 🔴
+[ ] v5 G: intermittent wallpaper_roll sleep failure after the pile scenario; final batch 4/5, run 5 failed (16/17 asleep, y=0.293, still=0). Cause unknown; baseline comparison not performed. Keep the 17/17 requirement.
+[ ] Cutting presets are not implemented (per prior code review).
+[ ] G crumpling is not implemented: prior review found no KeyG handler; the control legend is not proof of implementation.
 [ ] Меню предметов в руке — нужно переосмыслить атомарность действий (временный кулдаун 300 мс)
 [ ] Q: короткое/удержание — UX требует доработки (иногда конфликтует с меню)
 [ ] Возврат крышки на канистру — не всегда находит крышку
@@ -197,6 +207,18 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 [ ] Модуль 2: окна
 
 ## История изменений
+
+### 2026-12-04 (placement, stroke metadata, final regression)
+- Precise placement lives in `js/systems/placement.js`, loaded after hooks and before wet-sync/hands.
+- Stack placement fix (reported 2026-12-01): clamp preview XZ inside the support AABB so the placed origin can find support; floor is not clamped.
+- Stroke label failure: Hooks can return ragwipe, absent from STROKE_KINDS. Hint/HUD now resolve hook metadata with safe fallbacks; ragwipe has label/done metadata. Falsy actions are skipped defensively.
+- Corrected lying roll rotation to qYaw * qZ; suppress E/Q repeats until release after commit/cancel and clear suppression on keyup.
+- v6 J verifies a 90-degree horizontal roll-axis turn, Q/E consumed events and release reset. These are synthetic DOM keyboard events, not CDP keyboard input.
+- Final validation: normalize PASS; syntax checks PASS for 9 changed/new JS files; audit 1/1; v2 5/5; v3 5/5; v4 5/5; v5 4/5; expanded v6 5/5.
+- Only failure: v5 run 5, G, wallpaper_roll 16/17 asleep (y=0.293, still=0). Cause unknown. A single still=0 observation does not prove a reset every frame. No baseline attribution or probability estimate is established.
+- This batch is NOT fully green. Test tolerances were not relaxed. Physics sleep debugging is deferred as a separate issue.
+- Allocation checks count selected THREE constructors only; they do not prove zero total heap allocations in placement.
+- No commit or push performed as part of this documentation update.
 ### 2026-11-30 (физика: шаг 4 — единая краевая модель, сон рулона, чистота)
 > ⚠️ Шаги 3–4 объединены в коммите `cb0aeab`, история не переписывалась (интерактивный rebase не делался).
 - ✅ `supportMargin(cm, patch)`: единая модель опоры (hullEdgeDist для полигона, `min(along-0.02, 0.02-|dperp|)` для ребра); `applyTipping` использует `margin` вместо констант `0.02/0.005`
@@ -305,6 +327,21 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 - ✅ База снятия обоев, подметание и мусор, вынос мешка, физика, ведро и умывальник
 
 ## Регрессия
+
+### Latest measured batch: 2026-12-04 (local machine date)
+| Test | Passed runs |
+| --- | --- |
+| normalize / changed-new JS syntax | PASS / PASS |
+| audit | 1/1 |
+| v2 | 5/5 |
+| v3 | 5/5 |
+| v4 | 5/5 |
+| v5 | 4/5; run 5 failed G (roll sleep) |
+| v6 placement, including J | 5/5 |
+
+`node _cdp_test_v6_placement.js`: AABB placement, rejected commits, stack support, cancellation, selected THREE constructor counts, physical invariants, roll yaw and E/Q event suppression.
+
+The all-green requirement below remains the target; this batch does not meet it because of the recorded v5 G failure.
 Автотесты (гонять **перед каждым коммитом**, все проверки должны быть зелёными):
 
 | Файл | Команда | Проверок | Что покрывает |
@@ -340,7 +377,7 @@ CDP-тесты требуют запущенного headless Chrome с отла
 - `Hooks.onInfo(f)` — `f(obj, userData)` → массив `[{k, v}]` для карточки предмета (I). Результаты всех хуков конкатенируются.
 - `Hooks.onHint(f)` — `f(obj, userData)` → строка подсказки или `null`; **первый не-null побеждает**, иначе работает штатный `buildHint`.
 - `Hooks.registerStroke(d)` — регистрирует инструмент-проход. `d = {id, match(ud, obj) → bool, update(ctx), dab(ctx), canStart(obj, ud, game) → bool}`. `update`/`dab` получают `ctx` (см. ниже). `matchStroke` возвращает первый подходящий `id`, `strokeKindFor` отдаёт его вместо штатного.
-- `Hooks.strokeDef(id)` — определение прохода по `id` (`null`, если не зарегистрирован).
+- `Hooks.strokeDef(id)` — определение прохода по `id` (`undefined`, если не зарегистрирован).
 - `Hooks.runFrame(dt)` — прогон всех `onFrame` (вызывается из обёртки `loop`).
 - `Hooks.actions(o, u)` / `Hooks.info(o, u)` / `Hooks.hint(o, u)` / `Hooks.matchStroke(u, o)` — агрегаторы, вызываются монолитами.
 
@@ -357,7 +394,7 @@ CDP-тесты требуют запущенного headless Chrome с отла
 Ближайшие задачи:
 1. Доработать UX меню предметов в руке (атомарность действий без кулдауна)
 2. Доработать Q: короткое/удержание — чёткое разделение броска и размещения
-3. Закрыть дыры v2 (фантом-размещение, таймер высыхания, G-скомкивание, меню резки)
+3. Закрыть дыры v2 (таймер высыхания, G-скомкивание, меню резки)
 4. Модуль 2: окна (замер, сборка рамы, занос, клинья, пена, откосы)
 Долгосрочные цели:
 Разглаживание обоев, шпаклёвка, состояние игрока (пыль, простуда, СИЗ), электрика, прогрессия (соло → бригада), экономика и магазин, сохранения (localStorage/Firebase), звуки (ASMR).
@@ -388,5 +425,5 @@ CDP-тесты требуют запущенного headless Chrome с отла
 ## Как обновлять этот файл
 После каждого внедрения: добавить запись в «Историю изменений» (дата + список ✅), перенести пункты `- [ ]` → `- [x]` в «Реализованных механиках», обновить «Управление» и «Состояние игры» при новых полях/клавишах, закрыть дыры в списке «Известные дыры v2». Старые записи истории НЕ удалять.
 
-Последнее обновление: 2026-11-30
+Последнее обновление: 2026-12-04
 Текущий статус: v2 играбелен (Модуль 1 ✅, Модуль 1.5 🟡, физика влаги ✅, хуки ✅). Следующие шаги: доработка UX меню предметов в руке, закрытие дыр v2, Модуль 2 (окна).

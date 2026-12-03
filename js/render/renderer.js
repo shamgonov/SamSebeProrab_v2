@@ -1059,6 +1059,8 @@ window.GameRenderer = {
         knife: { radius: 0.12, topY: 0.05 }, tape_measure: { radius: 0.08, topY: 0.1 }
     },
     furnitureColliders: [],
+    // LEGACY (v1): не используется. Актуальная реализация —
+    // js/systems/placement.js. Удалить при разделении renderer.js.
     ghost: { active: false, side: null, mesh: null, angle: 0, valid: false, pos: null },
     clampAllItems: function () {
         var listAll = this.interactableObjects;

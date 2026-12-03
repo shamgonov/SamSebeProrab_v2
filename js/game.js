@@ -70,6 +70,10 @@ window.GameLogic = {
     var self = this;
     this._qClosedMenu = false;
     document.addEventListener("keydown", function (e) {
+        // placement.js: режим точной постановки перехватывает E/Q/F в capture-фазе;
+        // этот guard — страховка, если событие дошло сюда (WASD/взгляд не блокируются)
+        if (window.Placement && window.Placement.state.active &&
+            (e.code === "KeyE" || e.code === "KeyQ" || e.code === "KeyF")) return;
         if (e.code === "Tab") e.preventDefault();
         if (self.menu && self.menu.open) {
             if (e.repeat) return;
@@ -106,6 +110,9 @@ window.GameLogic = {
         }
     });
     document.addEventListener("keyup", function (e) {
+        // placement.js: страховка для E/Q (dropFromHands/primaryAction не должны сработать после commit/cancel)
+        if (window.Placement && window.Placement.state.active &&
+            (e.code === "KeyE" || e.code === "KeyQ" || e.code === "KeyF")) return;
         switch (e.code) {
             case "KeyW": self.keys.w = false; break;
             case "KeyA": self.keys.a = false; break;
@@ -150,6 +157,12 @@ window.GameLogic = {
     });
     document.addEventListener("mousedown", function (e) {
         if (!self.isLocked) return;
+        // placement.js: ЛКМ в режиме постановки — commit (страховка, основной путь — capture в placement.js)
+        if (window.Placement && window.Placement.state.active) {
+            if (e.button === 0) window.Placement.commit();
+            else if (e.button === 2) window.Placement.cancel();
+            return;
+        }
         if (e.button === 0) {
             if (self.menu && self.menu.open) { self.confirmMenu(); return; }
             self.sweeping = true;
@@ -167,6 +180,11 @@ window.GameLogic = {
     document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
     document.addEventListener("wheel", function (e) {
         if (!self.isLocked) return;
+        // placement.js: колесо в режиме постановки — поворот призрака (страховка)
+        if (window.Placement && window.Placement.state.active) {
+            window.Placement.rotate(e.deltaY > 0 ? 1 : -1);
+            return;
+        }
         var dir = e.deltaY > 0 ? 1 : -1;
         if (self.menu && self.menu.open) { self.moveMenu(dir); return; }
         if (self.stroke) return;

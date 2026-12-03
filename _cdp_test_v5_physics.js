@@ -67,10 +67,20 @@ async function findPage() {
         await send('Log.enable');
         await send('Page.enable');
         await send('Page.reload', { ignoreCache: true });
-        await new Promise(r => setTimeout(r, 5000));
+        // Фикс flaky: ждём полной загрузки игры поллингом вместо фиксированных 5 с
+        let booted = false;
+        for (let t = 0; t < 60; t++) {
+            try {
+                const ready = await evaluate('(function(){ var R=window.GameRenderer; return !!(R && window.GameLogic && R.interactableObjects && R.interactableObjects.length > 10 && R.clock && R.clock.elapsedTime > 1); })()');
+                if (ready && ready.result && ready.result.value === true) { booted = true; break; }
+            } catch (e) { /* страница ещё перезагружается */ }
+            await new Promise(r => setTimeout(r, 500));
+        }
+        if (!booted) { console.log('ОТКАЗ boot: игра не загрузилась за 30 с'); ws.close(); process.exit(1); }
 
         const out = [];
-        const ck = (ok, msg) => out.push((ok ? 'ЧЕК   ' : 'ОТКАЗ ') + msg);
+        const ck = (ok, msg) => { out.push((ok ? 'ЧЕК   ' : 'ОТКАЗ ') + msg); if (!ok) console.log('ОТКАЗ ' + msg); };
+        try {
 
         // ==========================================
         // A–D: после 300 кадров покоя
@@ -487,6 +497,12 @@ async function findPage() {
         ck(lr && !lr.nan, 'L. нет NaN: ' + JSON.stringify(lr));
         ck(lr && lr.rot < 1e-4, 'L. в покое не вращается: dQ=' + (lr && lr.rot) + ' dp=' + (lr && lr.dp) + ' asleep=' + (lr && lr.asleep));
         ck(lr && lr.maxDeltaDeg < 2.0, 'L. max Δугла за кадр < 2.0°: maxDeltaDeg=' + (lr && lr.maxDeltaDeg) + '°');
+
+        } catch (err) {
+            // Провал обязан быть виден: раньше исключение внутри evaluate
+            // обрывало вывод и «Итог: N провалено» печаталось без строки ОТКАЗ.
+            ck(false, 'ИСКЛЮЧЕНИЕ в теле теста: ' + (err && (err.message || String(err))));
+        }
 
         // ==========================================
         // TEARDOWN

@@ -6,6 +6,7 @@ const ROOT = path.join(__dirname, '..');
 
 const files = [
     'js/render/renderer.js',
+    'js/systems/placement.js',
     'js/systems/containers.js',
     'js/systems/hands.js',
     'js/game.js',
@@ -13,6 +14,7 @@ const files = [
     '_cdp_test_v3.js',
     '_cdp_test_v4.js',
     '_cdp_test_v5_physics.js',
+    '_cdp_test_v6_placement.js',
     'tools/baseline-physics.js',
     'tools/normalize.js',
     'tools/prof-alloc.js'
