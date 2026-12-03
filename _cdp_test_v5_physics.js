@@ -366,12 +366,54 @@ async function findPage() {
                 ud._tip = null; ud._tipCool = 0; ud._tipAxes = [];
                 if (ud._sleep) ud._sleep.asleep = false;
                 ud._watchQ = can.quaternion.clone(); ud._watchT = performance.now();
-                return frames(240).then(function(){
+                // Trace starts without changing physics or test thresholds.
+                var trace = [], previousTip = null;
+                function sample() {
+                    var tip = ud._tip;
+                    if (tip && tip !== previousTip) {
+                        var box = new THREE.Box3().setFromObject(can);
+                        var sup = R.findSupport(
+                            can.position.x, can.position.z,
+                            box.max.y, can, 2, box.min.y + 0.02
+                        );
+                        var owner = sup.hitObject ? R.ownerItem(sup.hitObject) : null;
+                        trace.push({
+                            elapsedMs: Math.round(performance.now() - traceStart),
+                            position: can.position.toArray(),
+                            phi: tip.phi,
+                            pivot: [tip.px, tip.py, tip.pz],
+                            supportId: owner ? owner.id : null,
+                            supportName: owner ? owner.userData.name : null,
+                            supportY: sup.y,
+                            bottom: box.min.y
+                        });
+                    }
+                    previousTip = tip;
+                }
+                var traceStart = performance.now();
+                return new Promise(function(resolve) {
+                    var frame = 0;
+                    function step() {
+                        sample();
+                        if (++frame >= 240) resolve();
+                        else requestAnimationFrame(step);
+                    }
+                    requestAnimationFrame(step);
+                }).then(function(){
                     var q = can.quaternion;
                     var nan = [q.x,q.y,q.z,q.w,can.position.x,can.position.y,can.position.z].some(function(v){ return !isFinite(v); });
                     var axes = ud._tipAxes || [];
                     var allY0 = axes.every(function(a){ return Math.abs(a.y) < 1e-6; });
-                    return { nan:nan, hasAxes: axes.length>0, allY0: allY0, count: axes.length, lastAxis: axes.length?axes[axes.length-1]:null };
+                    return {
+                        nan:nan, hasAxes:axes.length>0, allY0:allY0,
+                        count:axes.length,
+                        lastAxis:axes.length?axes[axes.length-1]:null,
+                        finalPosition:can.position.toArray(),
+                        finalQuaternion:can.quaternion.toArray(),
+                        asleep:!!(ud._sleep && ud._sleep.asleep),
+                        activeTip:!!ud._tip,
+                        trace:trace
+                    };
                 });
             });
         })()`);

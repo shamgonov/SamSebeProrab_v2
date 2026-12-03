@@ -346,6 +346,15 @@ window.GameRenderer = {
     updateTrayVisual: function (tray) {
         if (!tray || !tray.userData) return;
         var ud = tray.userData;
+        // Visual refresh alone must not wake a resting container.
+        var currentFill = ud.fill || 0;
+        var currentKind = ud.liquidType || null;
+        if (ud._trayVisualFill !== currentFill ||
+            ud._trayVisualKind !== currentKind) {
+            ud._trayVisualFill = currentFill;
+            ud._trayVisualKind = currentKind;
+            this.wakeItem(tray);
+        }
         // 3.2: объём жидкости меняет ЦМ — пересчитываем независимо от наличия визуала
         this.updateComOffset(tray);
         var liq = ud._liquidMesh;
@@ -354,7 +363,6 @@ window.GameRenderer = {
         var colors = { glue: 0xf5d76e, primer: 0x9fc9e8 };
         liq.material.color.setHex(colors[ud.liquidType] || 0xcccccc);
         liq.material.opacity = Math.min(0.85, 0.25 + 0.3 * (ud.fill / (ud.capacity || 2)));
-        this.wakeItem(tray);
     },
     spillCanister: function (can, ud) {
         var type = ud.type === 'primer_can' ? 'primer' : 'glue';
@@ -504,6 +512,31 @@ window.GameRenderer = {
             var ud = tool.userData;
             // --- sleeping ---
             if (!ud._sleep) ud._sleep = { still: 0, asleep: false };
+            // A sleeping body must wake when its recorded support changes.
+            if (ud._sleep.asleep && ud._sleep.supportTracked) {
+                var sl = ud._sleep;
+                var base = sl.supportObject;
+                var changed = false;
+
+                if (base) {
+                    var bu = base.userData || {};
+                    changed = this.interactableObjects.indexOf(base) === -1 ||
+                        !base.parent || bu.isHeld || bu.isCarried ||
+                        (bu._sleep && !bu._sleep.asleep) ||
+                        Math.abs(base.position.x - sl.spx) > 1e-5 ||
+                        Math.abs(base.position.y - sl.spy) > 1e-5 ||
+                        Math.abs(base.position.z - sl.spz) > 1e-5 ||
+                        Math.abs(base.quaternion.x - sl.sqx) > 1e-5 ||
+                        Math.abs(base.quaternion.y - sl.sqy) > 1e-5 ||
+                        Math.abs(base.quaternion.z - sl.sqz) > 1e-5 ||
+                        Math.abs(base.quaternion.w - sl.sqw) > 1e-5 ||
+                        Math.abs(base.scale.x - sl.ssx) > 1e-5 ||
+                        Math.abs(base.scale.y - sl.ssy) > 1e-5 ||
+                        Math.abs(base.scale.z - sl.ssz) > 1e-5;
+                }
+
+                if (changed) this.wakeItem(tool);
+            }
             if (ud._sleep.asleep) {
                 // 2.3: спящий пропускаем физику; будим только при реальном провале низа AABB под пол
                 if (ud._aabb && ud._aabb.min.y < -1e-3) {
@@ -611,6 +644,28 @@ window.GameRenderer = {
                 var sb = this._puBox.setFromObject(tool);
                 ud._aabb = ud._aabb || new THREE.Box3();
                 ud._aabb.copy(sb);
+
+                // Record support once when entering sleep, not every frame.
+                var sleepSupport = this.findSupport(
+                    tool.position.x, tool.position.z,
+                    ud._aabb.max.y + 0.05, tool, 5,
+                    ud._aabb.min.y + 0.02
+                );
+                var supportObject = sleepSupport.hitObject
+                    ? this.ownerItem(sleepSupport.hitObject) : null;
+
+                s.supportTracked = true;
+                s.supportObject = supportObject;
+
+                if (supportObject) {
+                    var bp = supportObject.position;
+                    var bq = supportObject.quaternion;
+                    var bs = supportObject.scale;
+                    s.spx = bp.x; s.spy = bp.y; s.spz = bp.z;
+                    s.sqx = bq.x; s.sqy = bq.y;
+                    s.sqz = bq.z; s.sqw = bq.w;
+                    s.ssx = bs.x; s.ssy = bs.y; s.ssz = bs.z;
+                }
             }
         } else {
             s.still = 0;
@@ -1586,6 +1641,8 @@ window.GameRenderer = {
             var sup = this.findSupport(o.position.x, o.position.z, box.max.y, o, 2.0, box.min.y + 0.02);
             var supportY = sup.y;
             var patch = this.getContactPatch(o, supportY, sup);
+            // No contact means no pivot: leave translation to gravity.
+            if (!patch.length) continue;
             var cm = this.getCOM(o);
             var area = this.hullArea2D(patch);
             // 3.1: пятно вырождено (< 3 точек или < 0.002 м²) — предмет не удержится
@@ -1613,6 +1670,13 @@ window.GameRenderer = {
             var w = this.getMass(o);
             var uA = effUp.x * dx + effUp.z * dz;
             var phi = Math.atan2(effUp.y, uA);
+            // Elevated overhang: allow the next face to tip.
+            // Limited fallback within the existing animated tipping model.
+            if (phi < 0.05 && !sup.isFloor && sup.hitObject &&
+                patch.length >= 3 &&
+                this.hullEdgeDist(cm.x, cm.z, patch) < -0.005) {
+                phi = Math.PI / 2;
+            }
             if (phi < 0.05 || phi > Math.PI - 0.05) continue;
             // 3.4: ось вращения строго горизонтальна: (dz, 0, -dx) — компоненты Y нет
             var ax = dz, az = -dx;
