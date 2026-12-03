@@ -43,7 +43,7 @@ window.Hooks.onFrame(function (dt) {
         var o = list[i], ud = o.userData;
         if (!ud || ud.isHeld || ud.isCarried || ud.cut) continue;
         var isCan = ud.type === "glue_can" || ud.type === "primer_can";
-        var isBucket = ud.type === "bucket";
+        var isBucket = ud.type === "bucket" && !window.BucketSpill;
         if (!isCan && !isBucket) continue;
         var vol = isCan ? (ud.volume || 0) : (ud.volumeUsed || 0);
         if (vol <= 0.001) { if (isCan && ud.content) ud.content = null; continue; }

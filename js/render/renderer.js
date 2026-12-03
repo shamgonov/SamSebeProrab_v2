@@ -296,7 +296,7 @@ window.GameRenderer = {
          var bBot = new THREE.Mesh(new THREE.CircleGeometry(0.13, 20), new THREE.MeshLambertMaterial({ color: 0x808080, side: THREE.DoubleSide }));
          bBot.rotation.x = -Math.PI / 2; bBot.position.y = -0.145; bucket.add(bBot);
         bucket.position.set(W / 2 - 0.9, 0.15, -0.6);
-        this.addProp(bucket, { interactive: true, type: 'bucket', toolName: 'bucket', name: 'Ведро', volume: 10, volumeUsed: 0, content: null, isHeld: false, isFlat: false, restY: 0.15 });
+        this.addProp(bucket, { interactive: true, type: 'bucket', toolName: 'bucket', name: 'Ведро', volume: 10, volumeUsed: 0, content: null, isHeld: false, isFlat: false, upright: true, restY: 0.15 });
         this.addCanister(-1.2, 0.2, 'primer_can', 'Грунтовка', 0xffffff, 0x2c5aa0);
         this.addTray(-0.9, -0.35);
         this.addCanister(-1.2, 0.0, 'primer_can', 'Грунтовка', 0xffffff, 0x2c5aa0);

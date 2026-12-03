@@ -208,6 +208,23 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 
 ## История изменений
 
+### Support and bucket overflow: verified worktree update
+- Sleeping bodies record one support and wake if it is removed, carried, moved, rotated or scaled; this is not a full contact graph.
+- Empty contact patches no longer create an artificial tipping pivot.
+- Elevated lying-body overhang uses a limited next-face 90-degree fallback within the existing animated tipping model; not a general rigid-body solver.
+- Tray visual refresh wakes only when fill or liquid kind changes. A filled tray was verified to sleep with visual refresh every frame.
+- Bucket starts with upright=true so the first F toggles it onto its side.
+- bucket-spill.js is connected after containers.js; the legacy automatic bucket drain defers to it. Canister drainage is unchanged.
+- Bucket retention uses approximate interior geometry and declared gameplay capacity; overflow transfers to growSpill. No sloshing, physical liquid mass or tilted liquid-surface rendering is implemented.
+- Manual Yandex Browser check: bucket placed on its side drains and produces a visible spill.
+- Tests: _physics_support_test.js passed; _bucket_spill_test.js 48 checks passed; _material_content_test.js 27 checks passed.
+- Latest single regression batch: audit PASS; v2 PASS; v3 PASS; v4 PASS; v5 FAIL (G only); v6 PASS.
+- v5 G remains unresolved: wallpaper_roll y=0.306 still=0, 16/17 asleep. In this batch one body was already awake at D, before pile scenario E; the issue is not demonstrated to be exclusive to the pile.
+- container-model.js and material-content.js are not connected to gameplay. Material inventory supports mass accounting only; no granular pouring, piles, recipes or curing yet.
+- Real spill-volume conservation including evaporation has not been measured by the manual check; the automated handler test uses a receiving ledger.
+- Changes in this entry have not yet been committed or pushed.
+
+
 ### 2026-12-04 (placement, stroke metadata, final regression)
 - Precise placement lives in `js/systems/placement.js`, loaded after hooks and before wet-sync/hands.
 - Stack placement fix (reported 2026-12-01): clamp preview XZ inside the support AABB so the placed origin can find support; floor is not clamped.
