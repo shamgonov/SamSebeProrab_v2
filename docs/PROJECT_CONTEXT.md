@@ -208,6 +208,21 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 
 ## История изменений
 
+### Bucket water surface and empty-bucket bounds: verified update
+- Added bucket-water-surface.js: a horizontal section of the approximate cavity, matching the bucket's 20-sided mesh.
+- Water visuals reuse one mesh and position buffer. Unchanged distribution keys do not rebuild geometry.
+- COM cache now retains the water distribution result, including level, for visual reuse.
+- Glue and primer retain the legacy bucket visual. Held-bucket water presentation is not specifically verified by this change.
+- Fixed empty-bucket hovering: the hidden legacy liquid cylinder was created at height 1 and returned before scaling. Safe dimensions are now set before the visibility early return.
+- Manual check confirmed that the emptied upright bucket no longer hovers after page reload.
+- Tests passed: water surface 74; bucket visual 24; COM integration 12; bucket spill 48; tray spill 31.
+- Latest single batch: audit/v2/v3/v4/v6 PASS; v5 FAIL G only (wallpaper_roll y=0.306, still=0, 16/17 asleep). The suite is not fully green.
+- Visual tests cover horizontal surfaces, mesh reuse, no content mutation or wakeItem calls, and water/empty/glue transitions with correct bucket bounds.
+- Real-mesh section probe: 21 cases, no AABB expansion within tolerance.
+- Droplet decorations can still slightly affect full-object bounds; general exclusion of decorative geometry from physics remains unresolved.
+- No sloshing, stream dynamics, residue coating or granular surface behavior is implemented here.
+
+
 ### Water-bucket mass and COM: verified worktree update
 - Water-bucket getMass uses explicit gameplay parameters: dry shell 1 kg, water 1 kg/litre. These are configuration assumptions, not measured asset properties.
 - getCOM combines the dry shell at local origin with the calculated water centroid. Other contents retain the legacy COM and mass behavior.

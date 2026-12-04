@@ -18,7 +18,7 @@ function localBox(o) {
     if (bb.isEmpty()) bb.set(new THREE.Vector3(-0.1, -0.1, -0.1), new THREE.Vector3(0.1, 0.1, 0.1));
     o.userData._lb = bb; return bb;
 }
-function bucketLiquid(o) {
+function legacyBucketLiquid(o) {
     var ud = o.userData;
     if (!ud._liq) {
         var m = new THREE.Mesh(new THREE.CylinderGeometry(0.139, 0.121, 1, 20),
@@ -26,15 +26,111 @@ function bucketLiquid(o) {
         m.userData = { isFX: true }; o.add(m); ud._liq = m;
     }
     var f = Math.max(0, Math.min(1, (ud.volumeUsed || 0) / (ud.volume || 10)));
-    var lying = ud.upright === false;
-    ud._liq.visible = f > 0.004 && !lying;
-    if (!ud._liq.visible) return;
+    // Hidden meshes still contribute to Box3 bounds.
+    // Set safe dimensions before any visibility early return.
     var h = Math.max(0.008, f * 0.272);
     ud._liq.scale.set(1, h, 1);
     ud._liq.position.y = -0.138 + h / 2;
+    var lying = ud.upright === false;
+    ud._liq.visible = f > 0.004 && !lying;
+    if (!ud._liq.visible) return;
     ud._liq.material.color.copy(col(ud.content, ud.dirty));
     ud._liq.material.opacity = alpha(ud.content, ud.dirty);
 }
+
+function waterSurface(o) {
+    var ud=o.userData;
+    if(ud._liq) ud._liq.visible=false;
+
+    var litres=ud.volumeUsed||0;
+    var mesh=ud._waterSurface;
+    if(!(litres>0)) {
+        if(mesh) mesh.visible=false;
+        return;
+    }
+
+    // Reuse the same distribution used by physics.
+    R.getCOM(o);
+    var cache=ud._bucketWaterCOM;
+    if(!cache || !cache.water) {
+        if(mesh) mesh.visible=false;
+        return;
+    }
+
+    if(!mesh) {
+        var geometry=new THREE.BufferGeometry();
+        geometry.setAttribute("position",
+            new THREE.BufferAttribute(new Float32Array(192*3),3));
+        geometry.setDrawRange(0,0);
+        mesh=new THREE.Mesh(geometry,
+            new THREE.MeshLambertMaterial({
+                color:LIQ.water,transparent:true,
+                opacity:ALPHA.water,side:THREE.DoubleSide,
+                depthWrite:false
+            }));
+        mesh.userData={isFX:true};
+        mesh.frustumCulled=false;
+        o.add(mesh);
+        ud._waterSurface=mesh;
+    }
+
+    if(ud._waterSurfaceKey!==cache.key) {
+        o.updateWorldMatrix(true,false);
+        var e=o.matrixWorld.elements;
+        var length=Math.hypot(e[1],e[5],e[9]);
+        var points=window.BucketWaterSurface.section(
+            e[1]/length,e[5]/length,e[9]/length,cache.water.level);
+        var attribute=mesh.geometry.attributes.position;
+        var array=attribute.array;
+        var count=0;
+
+        for(var i=1;i<points.length-1;i++) {
+            var triangle=[points[0],points[i],points[i+1]];
+            for(var j=0;j<3;j++) {
+                if(count>=192) throw new Error("Water surface buffer overflow");
+                var p=triangle[j];
+                array[count*3]=p.x;
+                array[count*3+1]=p.y;
+                array[count*3+2]=p.z;
+                count++;
+            }
+        }
+
+        // Box3 examines the full attribute, including unused vertices.
+        // Keep unused entries inside the actual section.
+        var fill=points.length ? points[0] : {x:0,y:0,z:0};
+        for(var k=count;k<192;k++) {
+            array[k*3]=fill.x;
+            array[k*3+1]=fill.y;
+            array[k*3+2]=fill.z;
+        }
+
+        mesh.geometry.setDrawRange(0,count);
+        attribute.needsUpdate=true;
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+        ud._waterSurfaceKey=cache.key;
+    }
+
+    mesh.visible=mesh.geometry.drawRange.count>0;
+    mesh.material.color.setHex(LIQ.water);
+    if(ud.dirty) mesh.material.color.multiplyScalar(0.62);
+    mesh.material.opacity=alpha("water",ud.dirty);
+}
+
+function bucketLiquid(o) {
+    if(o.userData.content==="water" &&
+        window.BucketWaterSurface &&
+        window.BucketWaterDistribution &&
+        window.ContentMassProperties) {
+        waterSurface(o);
+        return;
+    }
+    if(o.userData._waterSurface) o.userData._waterSurface.visible=false;
+    legacyBucketLiquid(o);
+}
+
 function canGauge(o) {
     var ud = o.userData;
     if (ud.cut) return;

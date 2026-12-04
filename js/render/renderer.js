@@ -1407,7 +1407,8 @@ window.GameRenderer = {
                         centroid: water.centroid});
                 }
                 cache = ud._bucketWaterCOM = {
-                    key: key, result: properties.combine(parts)
+                    key: key, result: properties.combine(parts),
+                    water: litres > 0 ? water : null
                 };
             }
             var local = cache.result.centroid;
