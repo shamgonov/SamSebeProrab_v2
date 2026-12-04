@@ -1342,15 +1342,18 @@ window.GameRenderer = {
     getMass: function (o) {
         var ud = o.userData || {};
         var t = ud.type;
+        var film = ud._waterFilmLitres || 0;
         if (t === 'bucket' && !ud.cut) {
             var litres = ud.volumeUsed === undefined ? 0 : ud.volumeUsed;
             if (Number.isFinite(litres) && litres >= 0 &&
                 (litres === 0 || ud.content === 'water')) {
                 return this.BUCKET_WATER_MASS.dryKg +
-                    litres * this.BUCKET_WATER_MASS.waterKgPerLitre;
+                    (litres + film) * this.BUCKET_WATER_MASS.waterKgPerLitre;
             }
         }
-        return (t && this.MASS_TABLE[t]) || 2.0;
+        var legacyMass = (t && this.MASS_TABLE[t]) || 2.0;
+        return legacyMass + (t === 'bucket' && !ud.cut
+            ? film * this.BUCKET_WATER_MASS.waterKgPerLitre : 0);
     },
     // 3.2: доля заполнения тары 0..1 (ведро: volumeUsed/volume, ванночка: fill/capacity, канистра: volume/capacity)
     fillRatio: function (ud) {
@@ -1381,6 +1384,7 @@ window.GameRenderer = {
         var ud = o.userData;
         var distribution = window.BucketWaterDistribution;
         var properties = window.ContentMassProperties;
+        var film = ud && ud._waterFilmLitres || 0;
         var litres = ud && ud.volumeUsed === undefined ? 0 : (ud && ud.volumeUsed);
         if (ud && ud.type === 'bucket' && !ud.cut &&
             distribution && properties &&
@@ -1394,13 +1398,18 @@ window.GameRenderer = {
             if (!(length > 0)) throw new Error('Invalid bucket transform');
             var nx = e[1] / length, ny = e[5] / length, nz = e[9] / length;
             var config = this.BUCKET_WATER_MASS;
-            var key = [litres, capacity, nx, ny, nz,
+            var key = [litres, film, capacity, nx, ny, nz,
                 config.dryKg, config.waterKgPerLitre].join('|');
             var cache = ud._bucketWaterCOM;
             if (!cache || cache.key !== key) {
                 // Explicit approximation: dry shell COM at local origin.
                 var parts = [{massKg: config.dryKg,
                     centroid: {x: 0, y: 0, z: 0}}];
+                if (film > 0) {
+                    // Approximation: coating centroid at shell origin.
+                    parts.push({massKg: film * config.waterKgPerLitre,
+                        centroid: {x: 0, y: 0, z: 0}});
+                }
                 if (litres > 0) {
                     var water = distribution.solve(litres, capacity, nx, ny, nz);
                     parts.push({massKg: litres * config.waterKgPerLitre,
@@ -2229,7 +2238,7 @@ window.GameRenderer = {
          var decal = new THREE.Mesh(new THREE.PlaneGeometry(R * 2, R * 2),
              new THREE.MeshLambertMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, opacity: 0.82, depthWrite: false }));
          decal.rotation.x = -Math.PI / 2;
-         decal.position.set(x, 0.016, z);
+         decal.position.set(x, 0.0003, z);
          decal.userData = { interactive: true, type: "spill", spillLiquid: type,
              name: type === "water" ? "Лужа воды" : (type === "glue" ? "Лужа клея" : "Лужа грунтовки"),
              bornAt: Date.now(), _wipe: 0, _volume: 0.35 };

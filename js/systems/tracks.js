@@ -25,7 +25,7 @@ function print(x, z, kind, amount) {
     var m = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.29),
         new THREE.MeshLambertMaterial({ map: soleTex(kind), transparent: true, opacity: 0.72, depthWrite: false }));
     m.rotation.set(-Math.PI / 2, 0, -GL.yaw + (side > 0 ? 0.07 : -0.07));
-    m.position.set(x, 0.018 + tracks.length * 0.00002, z);
+    m.position.set(x, 0.0005 + tracks.length * 0.000001, z);
     m.userData = { interactive: true, type: "spill", track: true, spillLiquid: kind,
         name: NAME[kind] || "Следы", _volume: amount, _wipe: 0, bornAt: Date.now() };
     R.scene.add(m); R.interactableObjects.push(m); tracks.push(m);

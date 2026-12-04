@@ -208,6 +208,20 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 
 ## История изменений
 
+### Water residue and floor decal occlusion: verified update
+- Automatic water-bucket overflow reserves up to 0.02 litres as an internal film, deducted from the bulk rather than created additionally.
+- Film dries only after bulk contents are empty, including while held; gameplay evaporation rate is 0.0002 litres/second.
+- Remaining film contributes to mass and water-bucket COM. Film centroid is approximated at the local shell origin.
+- For non-water bulk contents, film mass is added to legacy mass; separate film COM mixing with those contents is not implemented.
+- Internal film visual fades with remaining film, reuses geometry, and does not change contents or sleeping state.
+- Footprints and ordinary spill decals were lowered below the upright bucket bottom. Manual check confirmed that floor marks no longer appear inside the bucket.
+- Tests passed: residue model 20; residue integration 13; residue visual/decal checks 14.
+- Latest 13-test regression batch: 12 passed; v5 failed G only (wallpaper_roll y=0.296, still=0, 16/17 asleep). Roll sleep remains unresolved.
+- Bulk + film + receiver-ledger transfers + recorded film evaporation conserve water in isolated tests. Real spill evaporation is a separate process.
+- Visual/decal tests check geometry and source-level heights, not GPU occlusion; occlusion was manually verified.
+- Manual menu drains, washing, spatial coating distribution, paint residues and granular residues are not integrated.
+
+
 ### Bucket water surface and empty-bucket bounds: verified update
 - Added bucket-water-surface.js: a horizontal section of the approximate cavity, matching the bucket's 20-sided mesh.
 - Water visuals reuse one mesh and position buffer. Unchanged distribution keys do not rebuild geometry.

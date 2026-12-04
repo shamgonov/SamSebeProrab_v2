@@ -80,7 +80,7 @@ root.Hooks.onFrame(function(dt) {
         var capacity = ud.volume || 10;
         var excess = Math.max(0, litres - capacity * ud._bucketRetained);
         var amount = Math.min(excess, 1.1 * Math.min(dt, 0.1));
-        if (!(amount > 1e-12)) continue;
+        if (!(amount > 0)) continue;
         if (!ud.content) throw new Error("Nonempty bucket has no content");
 
         var radial = Math.hypot(e[1], e[9]);
@@ -91,7 +91,20 @@ root.Hooks.onFrame(function(dt) {
         );
         o.localToWorld(point);
 
-        R.growSpill(point.x, point.z, ud.content, amount);
+        var reserved = 0;
+        if (ud.content === 'water' && root.ContainerResidue) {
+            var coated = root.ContainerResidue.coat(
+                root.ContainerResidue.create(litres,
+                    ud._waterFilmLitres || 0,
+                    ud._waterFilmEvaporatedLitres || 0), 0.02);
+            reserved = coated.filmLitres - (ud._waterFilmLitres || 0);
+        }
+        var deposit = Math.max(0, amount - reserved);
+        reserved = Math.min(reserved, amount);
+        if (deposit > 0) {
+            R.growSpill(point.x, point.z, ud.content, deposit);
+        }
+        ud._waterFilmLitres = (ud._waterFilmLitres || 0) + reserved;
         ud.volumeUsed = Math.max(0, litres - amount);
         if (ud.volumeUsed === 0) ud.content = null;
         if (R.updateComOffset) R.updateComOffset(o);
