@@ -1337,8 +1337,19 @@ window.GameRenderer = {
         testCube: 4.0, trashBag: 8.0, bucket: 10.0, primer_can: 15.0, glue_can: 14.0,
         knife: 0.2, tape_measure: 0.4, tool: 1.0, wallpaper_roll: 9.0, wallpaper_piece: 2.0, wallpaper: 3.0
     },
+    // Explicit gameplay parameters, not measured asset properties.
+    BUCKET_WATER_MASS: { dryKg: 1.0, waterKgPerLitre: 1.0 },
     getMass: function (o) {
-        var t = o.userData && o.userData.type;
+        var ud = o.userData || {};
+        var t = ud.type;
+        if (t === 'bucket' && !ud.cut) {
+            var litres = ud.volumeUsed === undefined ? 0 : ud.volumeUsed;
+            if (Number.isFinite(litres) && litres >= 0 &&
+                (litres === 0 || ud.content === 'water')) {
+                return this.BUCKET_WATER_MASS.dryKg +
+                    litres * this.BUCKET_WATER_MASS.waterKgPerLitre;
+            }
+        }
         return (t && this.MASS_TABLE[t]) || 2.0;
     },
     // 3.2: доля заполнения тары 0..1 (ведро: volumeUsed/volume, ванночка: fill/capacity, канистра: volume/capacity)
@@ -1368,6 +1379,41 @@ window.GameRenderer = {
     },
     getCOM: function (o) {
         var ud = o.userData;
+        var distribution = window.BucketWaterDistribution;
+        var properties = window.ContentMassProperties;
+        var litres = ud && ud.volumeUsed === undefined ? 0 : (ud && ud.volumeUsed);
+        if (ud && ud.type === 'bucket' && !ud.cut &&
+            distribution && properties &&
+            Number.isFinite(litres) && litres >= 0 &&
+            (litres === 0 || ud.content === 'water')) {
+            var capacity = ud.volume || 10;
+            if (litres > capacity) throw new Error('Bucket overcapacity');
+            o.updateWorldMatrix(true, false);
+            var e = o.matrixWorld.elements;
+            var length = Math.hypot(e[1], e[5], e[9]);
+            if (!(length > 0)) throw new Error('Invalid bucket transform');
+            var nx = e[1] / length, ny = e[5] / length, nz = e[9] / length;
+            var config = this.BUCKET_WATER_MASS;
+            var key = [litres, capacity, nx, ny, nz,
+                config.dryKg, config.waterKgPerLitre].join('|');
+            var cache = ud._bucketWaterCOM;
+            if (!cache || cache.key !== key) {
+                // Explicit approximation: dry shell COM at local origin.
+                var parts = [{massKg: config.dryKg,
+                    centroid: {x: 0, y: 0, z: 0}}];
+                if (litres > 0) {
+                    var water = distribution.solve(litres, capacity, nx, ny, nz);
+                    parts.push({massKg: litres * config.waterKgPerLitre,
+                        centroid: water.centroid});
+                }
+                cache = ud._bucketWaterCOM = {
+                    key: key, result: properties.combine(parts)
+                };
+            }
+            var local = cache.result.centroid;
+            return this._puCom.set(local.x, local.y, local.z)
+                .applyMatrix4(o.matrixWorld);
+        }
         // 3.2: пересчёт только при изменении объёма (не каждый кадр)
         if (ud && this.fillRatio(ud) !== ud._comFill) this.updateComOffset(o);
         var box = this._puBox.setFromObject(o);

@@ -208,6 +208,23 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 
 ## История изменений
 
+### Water-bucket mass and COM: verified worktree update
+- Water-bucket getMass uses explicit gameplay parameters: dry shell 1 kg, water 1 kg/litre. These are configuration assumptions, not measured asset properties.
+- getCOM combines the dry shell at local origin with the calculated water centroid. Other contents retain the legacy COM and mass behavior.
+- content-mass-properties.js combines component masses and centroids; it does not calculate granular distribution or flow.
+- bucket-water-distribution.js approximates quasi-static water in a frustum using sampled cross-sectional columns with analytic partial-height integrals.
+- The earlier horizontal-slice implementation produced invalid tiny-volume centroids and was replaced before gameplay integration.
+- Current remaining water is included during overflow using a temporarily closed-cavity approximation; stream dynamics and sloshing are not simulated.
+- COM distribution is cached by contents, capacity, gravity direction in local coordinates and mass configuration. Translation reuses the distribution.
+- Tests passed: bucket mass 10; combined mass properties 16; water distribution 74; COM integration 12.
+- Additional in-memory dynamics test passed for 0, 4 and 10 litres: supported bucket sleeps, removed support causes vertical fall and settling; contents unchanged in this physics-only test.
+- Latest reported compatibility run: support test PASS; v6 PASS; v5 FAIL G only (wallpaper_roll y=0.295, still=0, 16/17 asleep). Roll sleep remains unresolved.
+- Browser COM microbenchmark: 40 changing-orientation/volume calls, mean 0.9125 ms, p95 1.4 ms, max 2.2 ms. This is not a full-frame or many-container benchmark.
+- Node/VM benchmark was much slower (mean 26.537 ms); it is not representative of the measured browser result.
+- Liquid visuals, dry-fill densities, granular discharge, mixtures and non-water content mass are not implemented by this change.
+- Arbitrary nonuniform scale and complex parent transforms are outside the verified integration scope.
+
+
 ### Tray overflow: verified worktree update
 - Added js/systems/tray-spill.js after bucket-spill.js.
 - Automatic overflow supports the ordinary tray and cut canisters using approximate rectangular cavities and actual orientation.
