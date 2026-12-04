@@ -223,7 +223,22 @@ window.Hooks.onAction(function (o, ud) {
             } });
         })(st[i], i);
         if (liq(ud) > 0.01) out.push({ id: "emptycont", label: "Вылить содержимое на пол", icon: "💧", duration: 1.6, progress: "Слив",
-            onDone: function () { R.growSpill(o.position.x, o.position.z, kindOf(ud) || "water", liq(ud)); setLiq(ud, 0); setKind(ud, null); if (ud._liquidMesh) R.updateTrayVisual(o); GL.renderHeldItems(); } });
+            onTick: function (dt) {
+                if (ud.type !== "bucket" || ud.cut) return;
+                window.BucketDrain.step(ud,
+                    (ud.volume || 10) / 1.6 * dt, function (kind, amount) {
+                        R.growSpill(o.position.x, o.position.z, kind, amount);
+                    });
+                R.wakeItem(o); GL.renderHeldItems();
+            },
+            onDone: function () {
+                if (ud.type === "bucket" && !ud.cut) {
+                    window.BucketDrain.step(ud, ud.volumeUsed || 0,
+                        function (kind, amount) {
+                            R.growSpill(o.position.x, o.position.z, kind, amount);
+                        });
+                    R.wakeItem(o); GL.renderHeldItems(); return;
+                } R.growSpill(o.position.x, o.position.z, kindOf(ud) || "water", liq(ud)); setLiq(ud, 0); setKind(ud, null); if (ud._liquidMesh) R.updateTrayVisual(o); GL.renderHeldItems(); } });
     }
     return out;
 });

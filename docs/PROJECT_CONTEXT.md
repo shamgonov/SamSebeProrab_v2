@@ -208,6 +208,20 @@ ragWet/ragDirty, wallpaperRollMeters, glueLiters, primerLiters, toolWetUntil, we
 
 ## История изменений
 
+### Manual bucket drains: progressive volume accounting
+- Added bucket-drain.js for synchronous manual bucket-drain transactions.
+- Updated drain, spillb and the ordinary-bucket branch of emptycont.
+- Floor drainage transfers actual portions through growSpill during the action; completion no longer creates a fixed-volume puddle.
+- Water drainage retains film within the existing 0.02 litre target; glue and primer preserve composition without creating water film.
+- Sink drainage records discharged litres in _sinkDrainLitres and creates no floor puddle.
+- Cancellation retains partial source contents and completed receiver transfers; no further transfer occurs after cancellation.
+- Tests passed: 14 transaction checks and 54 actual action/process checks with receiver ledgers.
+- Latest single 10-test batch: 9 PASS; v5 FAIL G only (wallpaper_roll y=0.296, still=0, 16/17 asleep). Roll sleep remains unresolved.
+- Automatic overflow retains its separate implementation; manual and automatic drain logic is not yet unified internally.
+- Receiver tests do not model real spill evaporation or rendered menu interaction.
+- Non-bucket emptycont behavior, paint residue, washing and granular contents are outside this change.
+
+
 ### Water residue and floor decal occlusion: verified update
 - Automatic water-bucket overflow reserves up to 0.02 litres as an internal film, deducted from the bulk rather than created additionally.
 - Film dries only after bulk contents are empty, including while held; gameplay evaporation rate is 0.0002 litres/second.

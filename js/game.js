@@ -579,12 +579,13 @@ window.GameLogic = {
                     disabled: !((bu.volumeUsed || 0) > 0.01), reason: "Ведро пусто",
                     duration: Math.max(0.5, (bu.volumeUsed || 0) / self.FLOW_DRAIN), progress: "Слив в раковину",
                     onTick: function (dt) {
-                        var a = Math.min(self.FLOW_DRAIN * dt, bu.volumeUsed || 0);
-                        bu.volumeUsed -= a;
-                        if (bu.volumeUsed <= 0.001) { bu.volumeUsed = 0; bu.content = null; }
+                        window.BucketDrain.step(bu, self.FLOW_DRAIN * dt, function (kind, amount) {
+                            bu._sinkDrainLitres = (bu._sinkDrainLitres || 0) + amount;
+                        });
+                        R.wakeItem(b.mesh);
                         self.renderHeldItems();
                     },
-                    autoDone: function () { return !((bu.volumeUsed || 0) > 0.001); },
+                    autoDone: function () { return !((bu.volumeUsed || 0) > 0); },
                     onDone: function () { self.showHintText("Ведро пусто"); self.renderHeldItems(); } });
             }
             if (data.handWith("roller")) {
@@ -637,12 +638,13 @@ window.GameLogic = {
                 disabled: !((ud.volumeUsed || 0) > 0.01), reason: "Ведро пусто",
                 duration: Math.max(0.5, (ud.volumeUsed || 0) / self.FLOW_DRAIN), progress: "Слив на пол",
                 onTick: function (dt) {
-                    var a = Math.min(self.FLOW_DRAIN * dt, ud.volumeUsed || 0);
-                    ud.volumeUsed -= a;
-                    if (ud.volumeUsed <= 0.001) { ud.volumeUsed = 0; ud.content = null; }
+                    window.BucketDrain.step(ud, self.FLOW_DRAIN * dt, function (kind, amount) {
+                        R.growSpill(obj.position.x, obj.position.z, kind, amount);
+                    });
+                    R.wakeItem(obj);
                     self.renderHeldItems();
                 },
-                onDone: function () { R.makeSpill(obj.position.x, obj.position.z, ud.content || "water", 0.45); self.showHintText("Лужа на полу — вытри тряпкой"); self.renderHeldItems(); } });
+                onDone: function () { self.showHintText("Лужа на полу — вытри тряпкой"); self.renderHeldItems(); } });
             take();
             return acts;
         }
